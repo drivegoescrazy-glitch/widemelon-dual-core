@@ -1,10 +1,11 @@
 # Preview artifacts
 
-`SoulSilverThor-v0.1.2-arm64.apk` is the debug build of the Android port
+`SoulSilverThor-v0.1.3-arm64.apk` is the debug build of the Android port
 (`android/`), arm64-v8a, minSdk 29, targetSdk 34.
 
-* SHA-256: `08b7f298a738240bbd5887f107674c12461b7859f265b903a718e3ad5981660b`
-* Built from the v0.1.2 tree with Gradle 8.7 / AGP 8.4 / NDK 26.1.10909125.
+* SHA-256: `8b750548f9b1b6dd4bc143549c284807cac75de5c2c852168d0ef9e682a434e2`
+* 3,585,230 bytes.
+* Built from the v0.1.3 tree with Gradle 8.7 / AGP 8.4 / NDK 26.1.10909125.
 * Debug-signed; install with `adb install -r`.
 
 ## What this build is
@@ -39,6 +40,12 @@ panel blit failed.
 
 ## History
 
+* `v0.1.3` — the bottom screen can fill its panel. A new Settings option,
+  *Stretch the bottom screen to fill its panel (fullscreen)*, gives the DS
+  bottom screen the whole lower panel (up to its top edge) instead of fitting
+  4:3 with bars, in both Expanded and Classic DS modes; touch mapping follows
+  the new rectangle. Off by default, and the top screen keeps its native
+  proportions. `v0.1.2` remains available at its own commit.
 * `v0.1.2` — first ported game code: camera and fixed-point/vector modules
   compiled for arm64, with the widescreen substitution moved into the SDK shim
   so game source stays untouched; engine self-test surfaced in diagnostics.
