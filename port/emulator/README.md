@@ -1,0 +1,54 @@
+# Widescreen emulator (unofficial mirror)
+
+`widemelon-v1.1.0.apk` is a **verbatim, unmodified copy** of the WideMelon
+Android v1.1.0 release, mirrored here so it can be downloaded from this
+repository. It is not our build and we are not its authors.
+
+* Upstream: <https://github.com/pruefsumme/widemelon-android>
+* Upstream release: <https://github.com/pruefsumme/widemelon-android/releases/tag/v1.1.0>
+* Corresponding source for this exact version:
+  <https://github.com/pruefsumme/widemelon-android/tree/v1.1.0>
+  (emulator core changes: <https://github.com/pruefsumme/melonDS-android-lib>, branch `widemelon`)
+* License: **GNU GPL v3.0** — see <https://github.com/pruefsumme/widemelon-android/blob/main/LICENSE>
+* SHA-256: `706c898173dd4384b05e7f041b0aa2564b051d34cf41163cbda2ce72af894c06`
+* Size: 27,768,404 bytes
+* Package: `io.github.pruefsumme.widemelon`
+
+The checksum above matches the digest GitHub publishes for the upstream asset,
+so this copy is byte-identical.
+
+## What it is
+
+WideMelon is a fork of melonDS / WatermelonDS that renders the Nintendo DS 3D
+view **wider than 256x192** instead of stretching a 4:3 image, while keeping
+menus, sprites, HUD and the touchscreen at native proportions. On a dual-screen
+handheld such as the AYN Thor it puts the bottom screen on the second display by
+itself. It needs no widescreen cheat codes.
+
+## Install and set up (AYN Thor)
+
+```bash
+adb install -r widemelon-v1.1.0.apk
+```
+
+1. Point it at your own SoulSilver `.nds`, and let it scan the folder once so
+   saves land in `Android/data/io.github.pruefsumme.widemelon/files/saves`.
+2. Keep **Renderer = OpenGL**; widescreen only works on that path.
+3. Widescreen is on by default. Options are under **Settings > WideMelon** and,
+   in game, **Widescreen & Screens**. Width **Auto** matches the panel.
+4. Map a controller button to *Toggle Bottom Screen* if you want it on the main
+   display.
+5. Thin black lines at map edges: enable **Settings > Video > Conservative
+   coverage fix**.
+
+## Caveats
+
+* 2D-only scenes (title, some menus) stay 4:3 — there is no 3D viewport to widen.
+* Some objects pop in at the new edges; a few games flicker. Flicker is a
+  photosensitivity risk.
+* This is emulation of your ROM, not the decompilation in this repository, and
+  no game data is included.
+
+Please prefer the upstream release for updates; this mirror is a convenience and
+carries no support. If the upstream project asks for its removal, delete this
+directory and the release.
