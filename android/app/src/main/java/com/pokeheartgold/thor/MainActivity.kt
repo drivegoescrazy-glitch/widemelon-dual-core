@@ -185,7 +185,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, DualDisplayController.L
             append("\n")
             append(
                 if (core) "game engine linked"
-                else "no gameplay in this build: game engine not linked (see notice)",
+                else "no gameplay yet: engine ported in part (camera, fx_util) — see notice",
             )
         }
         if (rendering && presented == 0 && rendererError.isNotBlank()) {

@@ -159,8 +159,12 @@ diagnostics are available on a fresh install.
 
 ## Known limitations
 
-* No game engine is linked: the APK runs the bring-up renderer, not the game.
-  An in-app notice explains this on first launch.
+* The game is not playable yet. The port has started: the decompiled camera and
+  fixed-point/vector modules compile unmodified for arm64 and self-test inside
+  the app (`Settings → Diagnostics`), but the GX 2D/3D replacement, OS tasks,
+  audio and boot flow are still missing. See
+  [`docs/ENGINE_PORT_PLAN.md`](../docs/ENGINE_PORT_PLAN.md).
+* An in-app notice explains the state on first launch.
 * No audio path yet (the engine owns the ARM7 sound replacement).
 * Not run on Thor hardware in this environment; multi-panel behaviour is
   implemented against the public `DisplayManager`/`Presentation` APIs and

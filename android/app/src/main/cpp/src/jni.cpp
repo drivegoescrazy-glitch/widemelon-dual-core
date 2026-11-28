@@ -20,6 +20,10 @@
 #include "hgport/timing.h"
 #include "hgport/widescreen.h"
 
+#ifdef HGPORT_WITH_ENGINE
+#include "hgport/port_engine.h"
+#endif
+
 #define LOG_TAG "hgport"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
@@ -385,6 +389,19 @@ Java_com_pokeheartgold_thor_NativePort_nativeStatus(JNIEnv *env, jobject, jlong 
     o << "renderer_error="
       << EscapeLine(s->renderer ? s->renderer->LastError() : s->renderer_error) << ";";
     o << "game_core=" << (CreateGameCore() != nullptr ? 1 : 0) << ";";
+#ifdef HGPORT_WITH_ENGINE
+    {
+        const engine::ModuleSelfTest t = engine::RunCameraModuleSelfTest();
+        o << "engine_modules=" << engine::LinkedModuleNames() << ";";
+        o << "engine_selftest=" << (t.ran ? 1 : 0) << ";";
+        o << "engine_aspect_classic=" << t.classic_aspect << ";";
+        o << "engine_aspect_expanded=" << t.expanded_aspect << ";";
+        o << "engine_fovy_deg=" << (t.fov_y_radians * 180.0 / kPi) << ";";
+        o << "engine_shim_calls=" << t.shim_calls << ";";
+    }
+#else
+    o << "engine_modules=none;";
+#endif
     o << "sha256_selfcheck=" << Sha256Hex("abc", 3) << ";";
     o << "sha256_expected=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad;";
     o << "layout=" << (s->layout_error.empty() ? "ok" : EscapeLine(s->layout_error)) << ";";
@@ -414,7 +431,20 @@ Java_com_pokeheartgold_thor_NativePort_nativeRunDiagnostics(JNIEnv *env, jobject
         o << "panel scale = " << s->dual.scale << " px per DS pixel\n";
         o << "panels = " << s->panel_pw << "x" << s->panel_ph << ", " << s->panel_sw << "x"
           << s->panel_sh << (s->has_secondary ? " (both)" : " (single)") << "\n";
-        o << "game engine linked = " << (CreateGameCore() != nullptr ? "yes" : "no") << "\n";
+        o << "game engine bootable = " << (CreateGameCore() != nullptr ? "yes" : "no") << "\n";
+#ifdef HGPORT_WITH_ENGINE
+        {
+            const engine::ModuleSelfTest t = engine::RunCameraModuleSelfTest();
+            o << "ported game modules = " << engine::LinkedModuleNames() << "\n";
+            o << "camera module self-test = " << (t.ran ? "ran" : "failed") << "\n";
+            if (t.ran) {
+                o << "  classic aspect  = " << t.classic_aspect << " (hardware 4:3)\n";
+                o << "  expanded aspect = " << t.expanded_aspect << " (panel)\n";
+                o << "  vertical fov    = " << (t.fov_y_radians * 180.0 / kPi) << " deg\n";
+                o << "  shim calls      = " << t.shim_calls << "\n";
+            }
+        }
+#endif
     }
     if (s && s->renderer) {
         o << "renderer = ready, " << s->renderer->PresentedFrames() << " frames presented\n";

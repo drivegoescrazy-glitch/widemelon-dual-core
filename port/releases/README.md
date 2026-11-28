@@ -1,17 +1,27 @@
 # Preview artifacts
 
-`SoulSilverThor-v0.1.1-arm64.apk` is the debug build of the Android platform
-layer (`android/`), arm64-v8a, minSdk 29, targetSdk 34.
+`SoulSilverThor-v0.1.2-arm64.apk` is the debug build of the Android port
+(`android/`), arm64-v8a, minSdk 29, targetSdk 34.
 
-* SHA-256: `c4cf40c431f7645d5725a71f6f91ec1f47f71a6b1e011e6484efb6cad7234504`
-* Built from the v0.1.1 tree with Gradle 8.7 / AGP 8.4 / NDK 26.1.10909125.
+* SHA-256: `08b7f298a738240bbd5887f107674c12461b7859f265b903a718e3ad5981660b`
+* Built from the v0.1.2 tree with Gradle 8.7 / AGP 8.4 / NDK 26.1.10909125.
 * Debug-signed; install with `adb install -r`.
 
-This is a **platform preview**. It verifies and installs your own ROM, drives
-both Thor panels and renders through the real widescreen camera, UI layout and
-compositor paths, but the game engine is not linked yet — there is no gameplay,
-only the render-pipeline self-test described below. See
-[`docs/INTEGRATION.md`](../../docs/INTEGRATION.md) for what remains.
+## What this build is
+
+The native port has started. The decompiled `src/camera.c` and
+`src/fx_util.c` are compiled **unmodified** for arm64 against the port's
+NitroSDK replacement (`android/app/src/main/cpp/engine/`), and the app runs
+their self-test on every status refresh — visible in
+`Settings → Diagnostics` as *ported game modules* with the classic and
+expanded aspects the real camera produced.
+
+**The game is not playable yet.** The GX 2D/3D graphics replacement, the OS
+task/FS layer, audio and the boot flow do not exist, so the screen still shows
+the render-pipeline self-test: colour bars, a gold border, a lit grid and the
+adapted UI anchor boxes. See
+[`docs/ENGINE_PORT_PLAN.md`](../../docs/ENGINE_PORT_PLAN.md) for the phases and
+their cost.
 
 ## What the screen should show
 
@@ -29,11 +39,12 @@ panel blit failed.
 
 ## History
 
+* `v0.1.2` — first ported game code: camera and fixed-point/vector modules
+  compiled for arm64, with the widescreen substitution moved into the SDK shim
+  so game source stays untouched; engine self-test surfaced in diagnostics.
 * `v0.1.1` — EGL configuration fallback chain (alpha-less configs first),
   opaque panel surfaces, per-step EGL/GL logging, visible presentation proof,
-  rendering starts before a ROM is installed, in-app explanation that this is a
-  platform build, Settings reachable from onboarding, diagnostics report frame
-  and EGL state.
+  rendering starts before a ROM is installed, in-app status explanation.
 * `v0.1.0` — initial platform layer and ROM bootstrap.
 
 Binaries are committed here because the release-asset upload API is not
