@@ -34,7 +34,7 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean("integer_scale", true)
         set(value) = prefs.edit().putBoolean("integer_scale", value).apply()
 
-    /** Fill the lower panel with the bottom screen by stretching it. */
+    /** Fill the lower panel with the bottom screen's own fullscreen view. */
     var bottomFullscreen: Boolean
         get() = prefs.getBoolean("bottom_fullscreen", false)
         set(value) = prefs.edit().putBoolean("bottom_fullscreen", value).apply()

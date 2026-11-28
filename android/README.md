@@ -4,7 +4,7 @@ Native Android front-end for the `pokeheartgold` decompilation, targeting the
 AYN Thor's two displays (Snapdragon 8 Gen 2 / Adreno 740).
 
 **Status.** The platform layer is complete, builds into an arm64 APK, and its
-math/data paths are covered by 128 host tests. The game engine itself is *not*
+math/data paths are covered by 144 host tests. The game engine itself is *not*
 linked in this build: running the game still requires the NitroSDK replacement
 described in [`../docs/INTEGRATION.md`](../docs/INTEGRATION.md). Until then the
 app verifies and installs a ROM, drives both panels, and renders the
@@ -74,10 +74,12 @@ record SHA-256 at install time.
   integer-scaled and letterboxed as needed.
 
 * **Bottom screen fullscreen** (Settings, off by default): the lower panel is
-  filled by stretching the bottom screen up to the panel edges instead of
-  fitting 4:3 with bars at the sides. It is a stretch, so circles become
-  ovals — good for the map, visible on text-heavy menus. The top screen keeps
-  its native proportions.
+  filled by its own view, rendered at the panel's aspect ratio. The camera
+  keeps the DS 4:3 extent — opening vertically on a panel narrower than 4:3,
+  widening horizontally on a wider one — so the whole bottom screen stays
+  visible and additional scenery fills the rest. The panel-sized target is
+  copied 1:1, so nothing is stretched, cropped or resampled. The top screen
+  keeps its native proportions.
 
 Switch with the on-screen **Mode** button or in Settings. The hinge gap
 (millimetres) and "dead band for the hinge" option compensate for the physical

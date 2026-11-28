@@ -106,8 +106,11 @@ Combining 2 with the widened top screen gives both panels full, at the cost of
 some 2D distortion below. Keeping the bottom native and the top wide is the
 combination WideMelon is designed around.
 
-The native port implements option 2 directly: **Settings → Stretch the bottom
-screen to fill its panel (fullscreen)** makes the lower panel's destination the
-whole panel, so the bottom screen is stretched upward to the panel edges in
-both display modes. It is off by default and only changes where the image is
-drawn, not what the game renders.
+The native port goes further than option 2 and skips the 2D distortion. In
+**Settings → Fill the bottom panel with the bottom screen's own fullscreen
+view**, the lower panel renders the bottom screen as its own view at the
+panel's aspect ratio: the camera keeps the DS 4:3 extent (opening vertically on
+a panel narrower than 4:3, widening on a wider one), so the whole bottom screen
+stays visible and additional scenery fills the rest. The panel-sized target is
+copied 1:1, so the image is neither stretched, cropped nor resampled. Off by
+default.

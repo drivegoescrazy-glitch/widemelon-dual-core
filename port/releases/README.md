@@ -1,11 +1,11 @@
 # Preview artifacts
 
-`SoulSilverThor-v0.1.3-arm64.apk` is the debug build of the Android port
+`SoulSilverThor-v0.1.4-arm64.apk` is the debug build of the Android port
 (`android/`), arm64-v8a, minSdk 29, targetSdk 34.
 
-* SHA-256: `8b750548f9b1b6dd4bc143549c284807cac75de5c2c852168d0ef9e682a434e2`
-* 3,585,230 bytes.
-* Built from the v0.1.3 tree with Gradle 8.7 / AGP 8.4 / NDK 26.1.10909125.
+* SHA-256: `f04acba2f9f4ced961a32d68122917235f78a9f41002bd0c5319cb9db4228aea`
+* 3,587,358 bytes.
+* Built from the v0.1.4 tree with Gradle 8.7 / AGP 8.4 / NDK 26.1.10909125.
 * Debug-signed; install with `adb install -r`.
 
 ## What this build is
@@ -40,6 +40,12 @@ panel blit failed.
 
 ## History
 
+* `v0.1.4` — true fullscreen bottom screen: the lower panel renders the bottom
+  screen as its own view at the panel's aspect ratio (camera keeps the DS 4:3
+  extent, opening vertically or widening horizontally as needed) and copies a
+  panel-sized target 1:1, so the picture is neither stretched, cropped nor
+  resampled. Replaces the v0.1.3 stretch. `v0.1.3` remains available at its own
+  commit.
 * `v0.1.3` — the bottom screen can fill its panel. A new Settings option,
   *Stretch the bottom screen to fill its panel (fullscreen)*, gives the DS
   bottom screen the whole lower panel (up to its top edge) instead of fitting

@@ -141,6 +141,50 @@ void PushCanvasQuad(std::vector<Vertex> &v, const RectF &r, float canvas_h, cons
     PushQuad(v, r.x, y0, r.right(), y1, 0.0f, c);
 }
 
+struct SceneBuild {
+    std::vector<Vertex> verts;
+    int visible = 0;
+    int total = 0;
+};
+
+// Deterministic instanced scenery, culled against `frustum`. A wider view (the
+// true-fullscreen bottom screen) therefore sees more of it instead of a
+// stretched copy of what the other panel shows.
+void BuildScenery(const Frustum &frustum, int grid, float cell, SceneBuild *out) {
+    for (int gz = -grid; gz <= grid; ++gz) {
+        for (int gx = -grid; gx <= grid; ++gx) {
+            const float x = gx * cell;
+            const float z = gz * cell;
+            const uint32_t hsh = (static_cast<uint32_t>(gx + 128) * 73856093u) ^
+                                 (static_cast<uint32_t>(gz + 128) * 19349663u);
+            const float height = 20.0f + static_cast<float>(hsh % 130u);
+            const float size = 16.0f;
+            const float mn[3] = {x - size, 0.0f, z - size};
+            const float mx[3] = {x + size, height, z + size};
+            ++out->total;
+            if (!frustum.TestAabb(mn, mx)) continue;
+            ++out->visible;
+            const float color[4] = {0.18f + (hsh % 37) / 120.0f, 0.35f + (hsh % 53) / 160.0f,
+                                    0.22f + (hsh % 29) / 110.0f, 1.0f};
+            PushBox(out->verts, x, z, size, height, color);
+        }
+    }
+    {
+        const float ground[4] = {0.09f, 0.10f, 0.12f, 1.0f};
+        const float extent = grid * cell;
+        const Vertex a{-extent, 0.0f, -extent, ground[0], ground[1], ground[2], ground[3]};
+        const Vertex b{extent, 0.0f, -extent, ground[0], ground[1], ground[2], ground[3]};
+        const Vertex c{extent, 0.0f, extent, ground[0], ground[1], ground[2], ground[3]};
+        const Vertex e{-extent, 0.0f, extent, ground[0], ground[1], ground[2], ground[3]};
+        out->verts.push_back(a);
+        out->verts.push_back(b);
+        out->verts.push_back(c);
+        out->verts.push_back(a);
+        out->verts.push_back(c);
+        out->verts.push_back(e);
+    }
+}
+
 void ColorForId(const std::string &id, float out[4]) {
     uint32_t h = 2166136261u;
     for (char c : id) h = (h ^ static_cast<uint8_t>(c)) * 16777619u;
@@ -167,6 +211,9 @@ public:
     GLuint vao = 0, vbo = 0;
     GLuint scene_fbo = 0, scene_tex = 0, scene_depth = 0;
     int scene_w = 0, scene_h = 0;
+    // Panel-sized target for the true-fullscreen bottom screen.
+    GLuint view_fbo = 0, view_tex = 0, view_depth = 0;
+    int view_w = 0, view_h = 0;
     int presented = 0;
     std::string config_summary = "none";
     bool present_error_logged = false;
@@ -179,9 +226,14 @@ public:
     bool Init(std::string *err);
     bool MakeCurrent(EGLSurface surface, int w, int h);
     void DestroySurface(EGLSurface *s);
+    bool EnsureTarget(GLuint *fbo, GLuint *tex, GLuint *depth, int *tw, int *th, int w, int h);
     bool EnsureSceneTarget(int w, int h);
+    bool EnsureSecondaryView(int w, int h);
     void DrawGeometry(const std::vector<Vertex> &verts, const Mat4 &mvp);
-    bool PresentFromFbo(int fbo, int fbo_w, int fbo_h);
+    bool BlitPanel(EGLSurface surface, int w, int h, int fbo, int fbo_w, int fbo_h,
+                   const RectF &slice, const RectF &dst);
+    bool PresentFromFbo(int fbo, int fbo_w, int fbo_h, int secondary_fbo, int secondary_w,
+                        int secondary_h);
     void RenderUiOverlay(const LayoutInput &input, ScreenMode mode, float ui_scale,
                          std::vector<Vertex> *verts);
     void Shutdown();
@@ -293,32 +345,41 @@ void Renderer::Impl::DestroySurface(EGLSurface *s) {
     }
 }
 
-bool Renderer::Impl::EnsureSceneTarget(int w, int h) {
+bool Renderer::Impl::EnsureTarget(GLuint *fbo, GLuint *tex, GLuint *depth, int *tw, int *th,
+                                  int w, int h) {
     if (w <= 0 || h <= 0) return false;
-    if (w == scene_w && h == scene_h && scene_fbo != 0) return true;
-    glBindTexture(GL_TEXTURE_2D, scene_tex);
+    if (w == *tw && h == *th && *fbo != 0) return true;
+    glBindTexture(GL_TEXTURE_2D, *tex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-    glBindRenderbuffer(GL_RENDERBUFFER, scene_depth);
+    glBindRenderbuffer(GL_RENDERBUFFER, *depth);
     glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, w, h);
 
-    glBindFramebuffer(GL_FRAMEBUFFER, scene_fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, scene_tex, 0);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, scene_depth);
+    glBindFramebuffer(GL_FRAMEBUFFER, *fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, *tex, 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, *depth);
     const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     if (status != GL_FRAMEBUFFER_COMPLETE) {
-        std::fprintf(stderr, "hgport: scene framebuffer incomplete (0x%x)\n", status);
-        scene_w = scene_h = 0;
+        std::fprintf(stderr, "hgport: render target incomplete (0x%x)\n", status);
+        *tw = *th = 0;
         return false;
     }
-    scene_w = w;
-    scene_h = h;
+    *tw = w;
+    *th = h;
     return true;
+}
+
+bool Renderer::Impl::EnsureSceneTarget(int w, int h) {
+    return EnsureTarget(&scene_fbo, &scene_tex, &scene_depth, &scene_w, &scene_h, w, h);
+}
+
+bool Renderer::Impl::EnsureSecondaryView(int w, int h) {
+    return EnsureTarget(&view_fbo, &view_tex, &view_depth, &view_w, &view_h, w, h);
 }
 
 void Renderer::Impl::DrawGeometry(const std::vector<Vertex> &verts, const Mat4 &mvp) {
@@ -374,57 +435,76 @@ void Renderer::Impl::RenderUiOverlay(const LayoutInput &input, ScreenMode mode, 
     }
 }
 
-bool Renderer::Impl::PresentFromFbo(int fbo, int fbo_w, int fbo_h) {
-    if (fbo_w <= 0 || fbo_h <= 0) return false;
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
-    bool any = false;
-    auto blit = [&](EGLSurface surface, int w, int h, const RectF &slice, const RectF &dst) {
-        if (surface == EGL_NO_SURFACE || w <= 0 || h <= 0 || dst.empty()) return;
-        if (!MakeCurrent(surface, w, h)) {
-            if (!present_error_logged) {
-                HGWARN("eglMakeCurrent failed (0x%x)", static_cast<unsigned>(eglGetError()));
-                present_error_logged = true;
-            }
-            return;
-        }
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-        glClearColor(0.04f, 0.04f, 0.06f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
-        const int sx0 = static_cast<int>(slice.x * fbo_w);
-        const int sy0 = static_cast<int>(slice.y * fbo_h);
-        const int sx1 = static_cast<int>((slice.x + slice.w) * fbo_w);
-        const int sy1 = static_cast<int>((slice.y + slice.h) * fbo_h);
-        // Destination is specified in top-left panel coordinates; GL uses
-        // bottom-left, and SurfaceView panels are presented unrotated.
-        const int dx0 = static_cast<int>(dst.x);
-        const int dx1 = static_cast<int>(dst.right());
-        const int dy0 = h - static_cast<int>(dst.bottom());
-        const int dy1 = h - static_cast<int>(dst.y);
-        glBlitFramebuffer(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, GL_COLOR_BUFFER_BIT,
-                          GL_NEAREST);
-        const GLenum gl_err = glGetError();
-        if (gl_err != GL_NO_ERROR && !present_error_logged) {
-            HGWARN("glBlitFramebuffer failed (0x%x)", gl_err);
+bool Renderer::Impl::BlitPanel(EGLSurface surface, int w, int h, int fbo, int fbo_w, int fbo_h,
+                               const RectF &slice, const RectF &dst) {
+    if (surface == EGL_NO_SURFACE || w <= 0 || h <= 0 || dst.empty() || fbo == 0 || fbo_w <= 0 ||
+        fbo_h <= 0) {
+        return false;
+    }
+    if (!MakeCurrent(surface, w, h)) {
+        if (!present_error_logged) {
+            HGWARN("eglMakeCurrent failed (0x%x)", static_cast<unsigned>(eglGetError()));
             present_error_logged = true;
         }
-        if (eglSwapBuffers(display, surface)) {
-            any = true;
-        } else if (!present_error_logged) {
-            HGWARN("eglSwapBuffers failed (0x%x)", static_cast<unsigned>(eglGetError()));
-            present_error_logged = true;
-        }
-    };
+        return false;
+    }
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(fbo));
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    glClearColor(0.04f, 0.04f, 0.06f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    const int sx0 = static_cast<int>(slice.x * fbo_w);
+    const int sy0 = static_cast<int>(slice.y * fbo_h);
+    const int sx1 = static_cast<int>((slice.x + slice.w) * fbo_w);
+    const int sy1 = static_cast<int>((slice.y + slice.h) * fbo_h);
+    // Destination is specified in top-left panel coordinates; GL uses
+    // bottom-left, and SurfaceView panels are presented unrotated.
+    const int dx0 = static_cast<int>(dst.x);
+    const int dx1 = static_cast<int>(dst.right());
+    const int dy0 = h - static_cast<int>(dst.bottom());
+    const int dy1 = h - static_cast<int>(dst.y);
+    glBlitFramebuffer(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    const GLenum gl_err = glGetError();
+    if (gl_err != GL_NO_ERROR && !present_error_logged) {
+        HGWARN("glBlitFramebuffer failed (0x%x)", gl_err);
+        present_error_logged = true;
+    }
+    if (eglSwapBuffers(display, surface)) return true;
+    if (!present_error_logged) {
+        HGWARN("eglSwapBuffers failed (0x%x)", static_cast<unsigned>(eglGetError()));
+        present_error_logged = true;
+    }
+    return false;
+}
 
+bool Renderer::Impl::PresentFromFbo(int fbo, int fbo_w, int fbo_h, int secondary_fbo,
+                                    int secondary_w, int secondary_h) {
+    if (fbo_w <= 0 || fbo_h <= 0) return false;
+    bool any = false;
+    // A true-fullscreen bottom screen has its own panel-sized view: copy it 1:1
+    // rather than sampling the shared canvas into a wider rectangle.
+    const bool own_bottom_view = secondary_fbo != 0 && secondary_w > 0 && secondary_h > 0;
+    const RectF bottom_dst = own_bottom_view
+                                 ? RectF{0.0f, 0.0f, static_cast<float>(secondary_w),
+                                         static_cast<float>(secondary_h)}
+                                 : layout.secondary_dst;
+    const RectF bottom_src = own_bottom_view ? RectF{0.0f, 0.0f, 1.0f, 1.0f}
+                                             : RectF{0.0f, 0.0f, 1.0f, 0.5f};
     if (mode == ScreenMode::ClassicDs || layout.classic) {
         // Top screen is the upper half of the 256x384 canvas.
-        blit(primary_surface, primary_w, primary_h,
-             RectF{0.0f, 0.5f, 1.0f, 0.5f}, layout.primary_dst);
-        blit(secondary_surface, secondary_w, secondary_h,
-             RectF{0.0f, 0.0f, 1.0f, 0.5f}, layout.secondary_dst);
+        any |= BlitPanel(primary_surface, primary_w, primary_h, fbo, fbo_w, fbo_h,
+                         RectF{0.0f, 0.5f, 1.0f, 0.5f}, layout.primary_dst);
+        any |= BlitPanel(secondary_surface, secondary_w, secondary_h,
+                         own_bottom_view ? secondary_fbo : fbo,
+                         own_bottom_view ? secondary_w : fbo_w,
+                         own_bottom_view ? secondary_h : fbo_h, bottom_src, bottom_dst);
     } else {
-        blit(primary_surface, primary_w, primary_h, layout.primary_slice, layout.primary_dst);
-        blit(secondary_surface, secondary_w, secondary_h, layout.secondary_slice,
-             layout.secondary_dst);
+        any |= BlitPanel(primary_surface, primary_w, primary_h, fbo, fbo_w, fbo_h,
+                         layout.primary_slice, layout.primary_dst);
+        any |= BlitPanel(secondary_surface, secondary_w, secondary_h,
+                         own_bottom_view ? secondary_fbo : fbo,
+                         own_bottom_view ? secondary_w : fbo_w,
+                         own_bottom_view ? secondary_h : fbo_h,
+                         own_bottom_view ? bottom_src : layout.secondary_slice, bottom_dst);
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     if (any) ++presented;
@@ -443,7 +523,12 @@ void Renderer::Impl::Shutdown() {
         if (scene_fbo) glDeleteFramebuffers(1, &scene_fbo);
         if (scene_tex) glDeleteTextures(1, &scene_tex);
         if (scene_depth) glDeleteRenderbuffers(1, &scene_depth);
+        if (view_fbo) glDeleteFramebuffers(1, &view_fbo);
+        if (view_tex) glDeleteTextures(1, &view_tex);
+        if (view_depth) glDeleteRenderbuffers(1, &view_depth);
         program = vbo = vao = scene_fbo = scene_tex = scene_depth = 0;
+        view_fbo = view_tex = view_depth = 0;
+        view_w = view_h = 0;
         eglDestroyContext(display, context);
         eglTerminate(display);
         display = EGL_NO_DISPLAY;
@@ -573,7 +658,6 @@ SceneStats Renderer::RenderBringUpScene(double time_seconds, const LayoutInput &
     }
 
     // ---- 3D scenery -------------------------------------------------------
-    std::vector<Vertex> scene;
     const int grid = 24;
     const float cell = 80.0f;
     const double yaw = 0.35 + time_seconds * 0.06;
@@ -589,39 +673,10 @@ SceneStats Renderer::RenderBringUpScene(double time_seconds, const LayoutInput &
     Frustum frustum;
     frustum.FromViewProjection(vp);
 
-    for (int gz = -grid; gz <= grid; ++gz) {
-        for (int gx = -grid; gx <= grid; ++gx) {
-            const float x = gx * cell;
-            const float z = gz * cell;
-            const uint32_t hsh = (static_cast<uint32_t>(gx + 128) * 73856093u) ^
-                                 (static_cast<uint32_t>(gz + 128) * 19349663u);
-            const float height = 20.0f + static_cast<float>(hsh % 130u);
-            const float size = 16.0f;
-            const float mn[3] = {x - size, 0.0f, z - size};
-            const float mx[3] = {x + size, height, z + size};
-            ++stats.total_objects;
-            if (!frustum.TestAabb(mn, mx)) continue;
-            ++stats.visible_objects;
-            const float color[4] = {0.18f + (hsh % 37) / 120.0f, 0.35f + (hsh % 53) / 160.0f,
-                                    0.22f + (hsh % 29) / 110.0f, 1.0f};
-            PushBox(scene, x, z, size, height, color);
-        }
-    }
-    // Ground plane (XZ, y = 0).
-    {
-        const float ground[4] = {0.09f, 0.10f, 0.12f, 1.0f};
-        const float extent = grid * cell;
-        const Vertex a{-extent, 0.0f, -extent, ground[0], ground[1], ground[2], ground[3]};
-        const Vertex b{extent, 0.0f, -extent, ground[0], ground[1], ground[2], ground[3]};
-        const Vertex c{extent, 0.0f, extent, ground[0], ground[1], ground[2], ground[3]};
-        const Vertex e{-extent, 0.0f, extent, ground[0], ground[1], ground[2], ground[3]};
-        scene.push_back(a);
-        scene.push_back(b);
-        scene.push_back(c);
-        scene.push_back(a);
-        scene.push_back(c);
-        scene.push_back(e);
-    }
+    SceneBuild scenery;
+    BuildScenery(frustum, grid, cell, &scenery);
+    stats.total_objects = scenery.total;
+    stats.visible_objects = scenery.visible;
 
     glBindFramebuffer(GL_FRAMEBUFFER, d.scene_fbo);
     glViewport(0, 0, fbo_w, fbo_h);
@@ -635,7 +690,7 @@ SceneStats Renderer::RenderBringUpScene(double time_seconds, const LayoutInput &
         // The original top screen only; the lower panel is UI in this mode.
         glViewport(0, fbo_h / 2, fbo_w, fbo_h / 2);
     }
-    d.DrawGeometry(scene, vp);
+    d.DrawGeometry(scenery.verts, vp);
 
     // ---- 2D UI overlay in DS canvas units --------------------------------
     // The scene quad geometry is in world space, so the overlay needs its own
@@ -665,12 +720,65 @@ SceneStats Renderer::RenderBringUpScene(double time_seconds, const LayoutInput &
     glDisable(GL_BLEND);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
+    // ---- true fullscreen bottom screen ------------------------------------
+    // The lower panel renders its own view at the panel's aspect ratio instead
+    // of sampling a stretched slice: the camera keeps the DS 4:3 extent (it
+    // opens vertically when the panel is narrower than 4:3) so nothing is cut
+    // off, and the panel-sized target is copied 1:1, so nothing is resampled.
+    bool bottom_view_ok = false;
+    if (d.layout.secondary_fullscreen && d.secondary_surface != EGL_NO_SURFACE &&
+        d.secondary_w > 0 && d.secondary_h > 0) {
+        const float view_w = d.layout.secondary_view.w;
+        const float view_h = d.layout.secondary_view.h;
+        if (view_w <= 0.0f || view_h <= 0.0f || !d.EnsureSecondaryView(d.secondary_w, d.secondary_h)) {
+            d.error = "cannot allocate the bottom screen view";
+            PresentSolidColour(0xFFFF00FFu);
+            return stats;
+        }
+        CameraLens bottom_lens = lens;
+        bottom_lens.aspect = view_w / view_h;
+        bottom_lens.fovy_rad = SecondaryViewFovy(lens.fovy_rad, bottom_lens.aspect);
+        const Mat4 bottom_vp = Multiply(PerspectiveMatrix(bottom_lens), view);
+        Frustum bottom_frustum;
+        bottom_frustum.FromViewProjection(bottom_vp);
+        SceneBuild bottom_scenery;
+        BuildScenery(bottom_frustum, grid, cell, &bottom_scenery);
+
+        glBindFramebuffer(GL_FRAMEBUFFER, d.view_fbo);
+        glViewport(0, 0, d.secondary_w, d.secondary_h);
+        glClearColor(0.12f, 0.20f, 0.34f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glEnable(GL_DEPTH_TEST);
+        glDisable(GL_BLEND);
+        d.DrawGeometry(bottom_scenery.verts, bottom_vp);
+
+        // UI in the view's own DS units: anchored to the panel edges by the
+        // layout solver, at original DS sizes.
+        LayoutInput bottom_input;
+        bottom_input.primary = RectF{};
+        bottom_input.secondary = RectF{0.0f, 0.0f, view_w, view_h};
+        bottom_input.combined = RectF{0.0f, 0.0f, view_w, view_h};
+        bottom_input.ui_scale = layout_input.ui_scale;
+        std::vector<Vertex> bottom_overlay;
+        d.RenderUiOverlay(bottom_input, mode, layout_input.ui_scale, &bottom_overlay);
+        const Mat4 bottom_ortho = OrthoMatrix(view_h, 0.0, 0.0, view_w, -1.0, 1.0);
+        glDisable(GL_DEPTH_TEST);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        d.DrawGeometry(bottom_overlay, bottom_ortho);
+        glDisable(GL_BLEND);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        bottom_view_ok = true;
+    }
+
     stats.aspect = effective.aspect;
     stats.fovy_deg = effective.fovy_rad * 180.0 / kPi;
     stats.fovx_deg = effective.HorizontalFov() * 180.0 / kPi;
     (void)integer_scale;
 
-    if (!d.PresentFromFbo(d.scene_fbo, fbo_w, fbo_h)) {
+    if (!d.PresentFromFbo(d.scene_fbo, fbo_w, fbo_h,
+                          bottom_view_ok ? static_cast<int>(d.view_fbo) : 0, d.secondary_w,
+                          d.secondary_h)) {
         PresentSolidColour(0xFFFF00FFu);
     }
     return stats;
@@ -723,7 +831,7 @@ void Renderer::PresentTexture(unsigned int texture, int canvas_width, int canvas
     const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     if (status == GL_FRAMEBUFFER_COMPLETE) {
-        d.PresentFromFbo(static_cast<int>(fbo), canvas_width, canvas_height);
+        d.PresentFromFbo(static_cast<int>(fbo), canvas_width, canvas_height, 0, 0, 0);
     }
     glDeleteFramebuffers(1, &fbo);
 }

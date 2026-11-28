@@ -65,9 +65,26 @@ struct DualLayout {
     bool has_secondary = false;
     bool classic = false;     // true: each panel shows its own DS screen
     float gap_band = 0.0f;    // logical width of the hinge band (0 when compact)
-    // The lower panel is filled by stretching instead of fitting 4:3 with bars.
+    // True fullscreen bottom screen: the lower panel is filled by its own view
+    // instead of a stretched image or a letterboxed one.
     bool secondary_fullscreen = false;
+    // DS-unit rectangle the bottom screen shows when `secondary_fullscreen` is
+    // set: the whole 256x192 screen, grown to the panel's aspect ratio and
+    // centred. The extra band is additional scene, so filling the panel needs
+    // neither stretching nor cropping. `secondary_dst` is then the full panel.
+    RectF secondary_view;
 };
+
+// Vertical field of view for a view that must keep the DS 4:3 horizontal
+// extent. A panel wider than 4:3 keeps the camera's vertical FOV and widens
+// horizontally; a narrower panel opens the vertical FOV instead, so the 4:3
+// image is never cut off on either axis.
+inline double SecondaryViewFovy(double fovy_rad, double view_aspect) {
+    if (view_aspect <= 0.0) return fovy_rad;
+    const double widen = (4.0 / 3.0) / view_aspect;
+    if (widen <= 1.0) return fovy_rad;
+    return 2.0 * std::atan(std::tan(fovy_rad * 0.5) * widen);
+}
 
 // Computes the presentation for the current panel geometry.
 //   primary/secondary: physical panel rectangles in pixels (local to each panel)
@@ -75,10 +92,10 @@ struct DualLayout {
 //   integer_scale: keep pixel-art at whole-number scale factors
 //   gap_is_hole: content continues behind the hinge (true) or the two images are
 //                placed edge to edge (false)
-//   secondary_fullscreen: stretch the bottom screen up to the edges of the lower
-//                panel (fullscreen) instead of keeping native proportions with
-//                letterbox bars. Geometry, not content, changes: the same slice
-//                is drawn into a taller/wider destination.
+//   secondary_fullscreen: fill the lower panel with a view rendered at the
+//                panel's own aspect ratio (`secondary_view`) instead of a
+//                letterboxed 4:3 image. Uniform scale, no distortion, and the
+//                whole DS screen stays visible.
 DualLayout ComputeDualLayout(ScreenMode mode, const RectF &primary_px,
                              const RectF &secondary_px, float gap_px, bool integer_scale,
                              bool gap_is_hole, float ui_scale,

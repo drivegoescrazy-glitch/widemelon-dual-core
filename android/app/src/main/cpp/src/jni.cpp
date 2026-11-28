@@ -434,8 +434,15 @@ Java_com_pokeheartgold_thor_NativePort_nativeRunDiagnostics(JNIEnv *env, jobject
         o << "camera fovx = " << (s->lens.HorizontalFov() * 180.0 / kPi) << " deg\n";
         o << "panel scale = " << s->dual.scale << " px per DS pixel\n";
         o << "bottom screen = "
-          << (s->bottom_fullscreen ? "filled panel (stretched)" : "native proportions")
+          << (s->bottom_fullscreen ? "full panel, own view at the panel aspect (no stretch)"
+                                   : "native proportions")
           << "\n";
+        if (s->bottom_fullscreen && !s->dual.secondary_view.empty()) {
+            o << "bottom view = " << s->dual.secondary_view.w << "x"
+              << s->dual.secondary_view.h << " DS units at "
+              << (s->dual.secondary_view.w / s->dual.secondary_view.h)
+              << ":1, panel = " << s->panel_sw << "x" << s->panel_sh << "\n";
+        }
         o << "panels = " << s->panel_pw << "x" << s->panel_ph << ", " << s->panel_sw << "x"
           << s->panel_sh << (s->has_secondary ? " (both)" : " (single)") << "\n";
         o << "game engine bootable = " << (CreateGameCore() != nullptr ? "yes" : "no") << "\n";

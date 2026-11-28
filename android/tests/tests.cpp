@@ -458,8 +458,8 @@ static void TestWidescreen() {
     // Outside the letterbox is not a touch.
     CHECK(!MapTouchToDs(classic, ScreenMode::ClassicDs, true, -50.0f, 10.0f, &ds_x, &ds_y, &sub));
 
-    // Bottom-screen fullscreen: the lower panel is filled by stretching the
-    // touch screen up to its edges instead of fitting a 4:3 image with bars.
+    // True fullscreen bottom screen: the lower panel is filled by its own view
+    // at the panel's aspect ratio, so nothing is stretched and nothing cut.
     CHECK(!classic.secondary_fullscreen);
     const DualLayout filled =
         ComputeDualLayout(ScreenMode::ClassicDs, primary, secondary, 0.0f, true, true, 1.0f, true);
@@ -468,33 +468,65 @@ static void TestWidescreen() {
     CHECK_NEAR(filled.secondary_dst.y, secondary.y, 1e-4);
     CHECK_NEAR(filled.secondary_dst.w, secondary.w, 1e-4);
     CHECK_NEAR(filled.secondary_dst.h, secondary.h, 1e-4);
-    // It grows upward and sideways out of the letterboxed slot...
-    CHECK(filled.secondary_dst.y < classic.secondary_dst.y);
-    CHECK(filled.secondary_dst.w > classic.secondary_dst.w);
-    // ...while the top screen keeps its native proportions.
+    // The view matches the panel aspect, so one uniform scale fills it exactly.
+    const float panel_aspect = secondary.w / secondary.h;
+    CHECK_NEAR(filled.secondary_view.w / filled.secondary_view.h, panel_aspect, 1e-4);
+    CHECK_NEAR(secondary.w / filled.secondary_view.w, secondary.h / filled.secondary_view.h,
+               1e-4);
+    // 1240x1080 is narrower than 4:3, so the view keeps the whole DS width and
+    // gains height: the extra band is new scenery, never lost content.
+    CHECK(filled.secondary_view.w >= 256.0f - 1e-4f);
+    CHECK(filled.secondary_view.h >= 192.0f - 1e-4f);
+    CHECK_NEAR(filled.secondary_view.w, 256.0f, 1e-4);
+    CHECK(filled.secondary_view.h > 192.0f);
+    // Centred on the DS screen.
+    CHECK_NEAR(filled.secondary_view.x + filled.secondary_view.w * 0.5f, 128.0f, 1e-4);
+    CHECK_NEAR(filled.secondary_view.y + filled.secondary_view.h * 0.5f, 96.0f, 1e-4);
+    // The top screen keeps its native proportions.
     CHECK_NEAR(filled.primary_dst.w, classic.primary_dst.w, 1e-4);
     CHECK_NEAR(filled.primary_dst.h, classic.primary_dst.h, 1e-4);
-    // The filled panel is touchable edge to edge, including the band that was
-    // letterbox before, and the touch still lands in DS coordinates.
-    const float top_y = 8.0f;
-    CHECK(!MapTouchToDs(classic, ScreenMode::ClassicDs, true, 620.0f, top_y, &ds_x, &ds_y, &sub));
-    CHECK(MapTouchToDs(filled, ScreenMode::ClassicDs, true, 620.0f, top_y, &ds_x, &ds_y, &sub));
-    CHECK(ds_y < 4.0f);
+    // The whole panel is the touch surface; its centre is the DS centre.
+    CHECK(MapTouchToDs(filled, ScreenMode::ClassicDs, true, 0.0f, 0.0f, &ds_x, &ds_y, &sub));
+    CHECK(MapTouchToDs(filled, ScreenMode::ClassicDs, true, 620.0f, 540.0f, &ds_x, &ds_y, &sub));
+    CHECK_NEAR(ds_x, 128.0f, 0.6);
+    CHECK_NEAR(ds_y, 96.0f, 0.6);
     CHECK(sub);
+    // The band above the DS screen (letterbox before) now maps above it, so a
+    // tap there is not silently swallowed as a corner of the screen.
+    CHECK(MapTouchToDs(filled, ScreenMode::ClassicDs, true, 620.0f, 8.0f, &ds_x, &ds_y, &sub));
+    CHECK(ds_y < 0.0f);
 
-    // Expanded mode fills the panel the same way, from the same slice: only the
-    // destination geometry changes.
+    // Camera: keep the 4:3 horizontal extent instead of squashing it, by opening
+    // the vertical field of view for a panel that is not wide.
+    const double base_fovy = FxAngleToRadians(0x2000);
+    const double view_aspect = filled.secondary_view.w / filled.secondary_view.h;
+    const double bottom_fovy = SecondaryViewFovy(base_fovy, view_aspect);
+    CHECK(bottom_fovy > base_fovy);
+    CHECK_NEAR(std::tan(bottom_fovy * 0.5) * view_aspect,
+               std::tan(base_fovy * 0.5) * (4.0 / 3.0), 1e-6);
+    // A panel wider than 4:3 keeps the vertical FOV and widens horizontally.
+    CHECK_NEAR(SecondaryViewFovy(base_fovy, 2.0), base_fovy, 1e-9);
+    const DualLayout wide_panel =
+        ComputeDualLayout(ScreenMode::ClassicDs, primary, RectF{0.0f, 0.0f, 1600.0f, 720.0f},
+                          0.0f, true, true, 1.0f, true);
+    CHECK(wide_panel.secondary_view.w > 256.0f);
+    CHECK_NEAR(wide_panel.secondary_view.h, 192.0f, 1e-4);
+    CHECK_NEAR(wide_panel.secondary_view.w / wide_panel.secondary_view.h, 1600.0f / 720.0f,
+               1e-4);
+
+    // Expanded mode fills the panel the same way, with the same view.
     const DualLayout filled_expanded =
         ComputeDualLayout(ScreenMode::Expanded, primary, secondary, 40.0f, true, true, 1.0f, true);
     CHECK(filled_expanded.secondary_fullscreen);
     CHECK_NEAR(filled_expanded.secondary_dst.w, secondary.w, 1e-4);
     CHECK_NEAR(filled_expanded.secondary_dst.h, secondary.h, 1e-4);
-    CHECK_NEAR(filled_expanded.secondary_slice.x, layout.secondary_slice.x, 1e-5);
-    CHECK_NEAR(filled_expanded.secondary_slice.w, layout.secondary_slice.w, 1e-5);
+    CHECK_NEAR(filled_expanded.secondary_view.w, filled.secondary_view.w, 1e-4);
+    CHECK_NEAR(filled_expanded.secondary_view.h, filled.secondary_view.h, 1e-4);
     // With no second panel there is nothing to fill.
     const DualLayout single =
         ComputeDualLayout(ScreenMode::Expanded, primary, RectF{}, 0.0f, true, true, 1.0f, true);
     CHECK(!single.secondary_fullscreen);
+    CHECK(single.secondary_view.empty());
 
     // Frustum AABB culling accepts objects straddling a plane.
     const float mn[3] = {-1000, -1000, -1000};
