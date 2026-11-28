@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FF0B0D12">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="24dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/settings"
+            android:textColor="#FFF5F5F5"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="@string/display_mode"
+            android:textColor="#FFF5F5F5"
+            android:textSize="16sp" />
+
+        <RadioGroup
+            android:id="@+id/mode_group"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <RadioButton
+                android:id="@+id/mode_expanded"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/display_mode_expanded"
+                android:textColor="#FFDDE1E8" />
+
+            <RadioButton
+                android:id="@+id/mode_classic"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/display_mode_classic"
+                android:textColor="#FFDDE1E8" />
+        </RadioGroup>
+
+        <TextView
+            android:id="@+id/gap_label"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:textColor="#FFDDE1E8"
+            android:textSize="15sp" />
+
+        <SeekBar
+            android:id="@+id/gap_seek"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="160" />
+
+        <CheckBox
+            android:id="@+id/gap_hole"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/gap_is_hole"
+            android:textColor="#FFDDE1E8" />
+
+        <TextView
+            android:id="@+id/ui_scale_label"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:textColor="#FFDDE1E8"
+            android:textSize="15sp" />
+
+        <SeekBar
+            android:id="@+id/ui_scale_seek"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="150" />
+
+        <CheckBox
+            android:id="@+id/integer_scale"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/integer_scale"
+            android:textColor="#FFDDE1E8" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="@string/installation"
+            android:textColor="#FFF5F5F5"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/install_state"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textColor="#FFC9CDD6"
+            android:textSize="14sp" />
+
+        <Button
+            android:id="@+id/btn_repair"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="@string/repair_assets" />
+
+        <Button
+            android:id="@+id/btn_diagnostics"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="@string/diagnostics" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="@string/legal_note"
+            android:textColor="#FF8E939C"
+            android:textSize="12sp" />
+    </LinearLayout>
+</ScrollView>

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SoulSilver Thor</string>
+    <string name="settings">Settings</string>
+
+    <string name="rom_intro">This app ships no game data. To play, select your own legally obtained Pokémon SoulSilver (or HeartGold) ROM.\n\nThe file is checked against the verified release hashes, then the game assets are extracted into private app storage. It is never uploaded or shared. A matching hash identifies the release; it cannot prove that you own the cartridge.</string>
+    <string name="select_rom">Select your ROM</string>
+    <string name="copying_rom">Reading the selected file…</string>
+    <string name="copying_progress">Reading the selected file… %1$d%%</string>
+    <string name="copy_failed">The file could not be read. Copy it to local storage and try again.</string>
+    <string name="installing">Verifying and extracting game assets…</string>
+    <string name="install_progress">%1$d%% — %2$s</string>
+    <string name="install_failed">Installation failed: %1$s</string>
+    <string name="install_problem">Installation problem: %1$s</string>
+    <string name="install">Verify and install</string>
+
+    <string name="rom_accepted_title">Release verified</string>
+    <string name="rom_accepted_body">%1$s\n%2$s\nSHA-256: %3$s\n\nThis hash matches a supported dump. Extraction now writes the game\'s own files into private app storage. Nothing is uploaded.</string>
+    <string name="rom_rejected_title">Unsupported file</string>
+    <string name="rom_rejected_body">%1$s\n\nOnly clean, unmodified US SoulSilver and HeartGold dumps are supported.</string>
+
+    <string name="mode_expanded">Mode: Expanded</string>
+    <string name="mode_classic">Mode: Classic DS</string>
+    <string name="display_mode">Display mode</string>
+    <string name="display_mode_expanded">Expanded — one widescreen view across both panels</string>
+    <string name="display_mode_classic">Classic DS — original top and bottom screens</string>
+    <string name="hinge_gap_value">Hinge gap: %1$s mm</string>
+    <string name="gap_is_hole">Leave a dead band for the physical hinge (no content hidden behind it)</string>
+    <string name="ui_scale_value">Interface scale: %1$s×</string>
+    <string name="integer_scale">Whole-number pixel scaling (crisp pixel art)</string>
+
+    <string name="installation">Installation</string>
+    <string name="repair_assets">Repair assets…</string>
+    <string name="repair_title">Repair installation?</string>
+    <string name="repair_body">This deletes the extracted assets and the private copy of the ROM, then asks you to select the ROM again. Save files are kept.</string>
+    <string name="repair">Repair</string>
+    <string name="repair_failed">Repair failed</string>
+    <string name="repair_failed_body">The installation could not be removed. Check free storage and try again.</string>
+    <string name="diagnostics">Diagnostics</string>
+    <string name="install_unknown">No active session.</string>
+    <string name="install_ok">Installed: %1$s, %2$s assets.</string>
+    <string name="install_damaged">Installation damaged (%1$s). Use Repair assets.</string>
+    <string name="install_missing">No installation yet. Select your ROM.</string>
+    <string name="renderer_error">OpenGL ES 3 could not start: %1$s</string>
+    <string name="legal_note">Uses the pokeheartgold decompilation. Pokémon and Pokémon character names are trademarks of Nintendo. This app is not affiliated with or endorsed by Nintendo, Game Freak or Creatures Inc.</string>
+</resources>

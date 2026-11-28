@@ -1,0 +1,53 @@
+Subject: [PATCH] camera: drive the projection aspect from the presentation layer
+
+The DS build hardcodes a 4:3 aspect in Camera_InitInternal. Widen the
+horizontal field of view (vertical FOV, camera position, near/far plane and
+all gameplay logic stay untouched) by exposing the aspect as a variable the
+platform layer can set. On NDS hardware it keeps its default value, so the
+stock 4:3 behaviour is byte-for-byte unchanged.
+
+Both NNS_G3dGlbPerspective and NNS_G3dGlbOrtho already consume
+camera->perspective.aspect, so a single assignment covers perspective and
+orthographic scenes (battles use the ortho path).
+
+Apply from the repository root:
+    git apply -p1 port/decomp/0001-widescreen-camera.patch
+
+diff --git a/include/camera.h b/include/camera.h
+--- a/include/camera.h
++++ b/include/camera.h
+@@ -60,6 +60,11 @@ typedef struct Camera {
+ 
+ extern GXBufferMode gG3dDepthBufferingMode;
+ 
++// Projection aspect used by Camera_ApplyPerspectiveType. 4:3 on hardware;
++// the Android platform layer sets the widened value from the dual-panel
++// presentation before the first frame (see docs/INTEGRATION.md).
++extern fx32 gHGPortCameraAspect;
++
+ void Camera_History_New(s32 count, s32 initialWriteIdx, s32 updateEnableFlags, enum HeapID heapID, Camera *camera);
+ void Camera_History_Delete(Camera *camera);
+ Camera *Camera_New(enum HeapID heapID);
+diff --git a/src/camera.c b/src/camera.c
+--- a/src/camera.c
++++ b/src/camera.c
+@@ -22,6 +22,10 @@ static void Camera_GetVecFromSomeRingBufferMaybe(Camera *camera, const VecFx32 *
+ 
+ GXBufferMode gG3dDepthBufferingMode = GX_BUFFERMODE_W;
+ static Camera *sCameraPtr;
++
++// The port writes this before applying a camera; the NDS build never touches
++// it, so the stock 4:3 projection is preserved.
++fx32 gHGPortCameraAspect = FX32_CONST(1.33333333);
+ 
+ extern void Camera_OffsetLookAtPosAndTarget(const VecFx32 *delta, Camera *camera);
+ 
+@@ -37,7 +41,7 @@ static void Camera_InitInternal(u16 perspectiveAngle, Camera *camera) {
+     camera->perspectiveAngle = perspectiveAngle;
+     camera->perspective.fovySin = FX_SinIdx(perspectiveAngle);
+     camera->perspective.fovyCos = FX_CosIdx(perspectiveAngle);
+-    camera->perspective.aspect = FX32_CONST(1.33333333); // 4x3
++    camera->perspective.aspect = gHGPortCameraAspect;
+     camera->perspective.near = FX32_CONST(150);
+     camera->perspective.far = FX32_CONST(900);
+     camera->lookAt.camUp.x = 0;
