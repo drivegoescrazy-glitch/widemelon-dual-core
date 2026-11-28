@@ -52,3 +52,19 @@ adb install -r widemelon-v1.1.0.apk
 Please prefer the upstream release for updates; this mirror is a convenience and
 carries no support. If the upstream project asks for its removal, delete this
 directory and the release.
+
+## Bottom screen width
+
+Only the 3D view is widened, and DS 3D is engine A — the screen SoulSilver draws
+its world on. The bottom screen is 2D (map, menus, battle commands), so there is
+no 3D viewport to expand there and no extra content to reveal; its backgrounds
+are 256 px tile maps that wrap.
+
+* **Default:** native 4:3 on the second display, bars at the sides, correct
+  proportions.
+* **Fill the lower panel:** in game open **Widescreen & Screens** (or the layout
+  editor), set the bottom screen to a 16:9 slot and drag it to the panel edges.
+  That stretches 2D horizontally — acceptable for the map, visible on text.
+
+This is a display-layout setting, not a build difference: the mirrored APK
+already has it, so no new binary is needed.

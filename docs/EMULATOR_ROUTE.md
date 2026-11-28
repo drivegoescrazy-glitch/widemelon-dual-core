@@ -82,3 +82,26 @@ widens the rendered viewport.
 
 No game data is included here, and WideMelon ships no ROMs either — use a
 cartridge dump you are entitled to use.
+
+## Bottom screen: what "widescreen" can and cannot mean
+
+WideMelon widens the **3D render target**, and on DS hardware 3D is drawn by
+engine A. In SoulSilver the bottom screen is 2D — the map, menus, bag and the
+battle command strip — so there is no 3D viewport on it to expand. Nothing in
+the emulator can reveal extra world there, because the game never draws any:
+2D backgrounds are 256 px wide tile maps that wrap, so pixels past column 255
+are repeated tiles, not new content.
+
+So the bottom screen has two honest options on the Thor's lower panel:
+
+1. **Native proportions (default).** 4:3 in the middle of the panel, with bars
+   at the sides. Geometry and text are correct; this is what a real DS looks
+   like.
+2. **Fill the panel.** In game, open **Widescreen & Screens**, or the layout
+   editor, and give the bottom screen a 16:9 slot stretched across the panel
+   width. This is a horizontal stretch: the map and text get wider, circles
+   become ovals. Fine for a map, noticeable on text-heavy menus.
+
+Combining 2 with the widened top screen gives both panels full, at the cost of
+some 2D distortion below. Keeping the bottom native and the top wide is the
+combination WideMelon is designed around.
