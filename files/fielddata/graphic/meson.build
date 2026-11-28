@@ -1,1 +1,0 @@
-subdir('preview_graphic')

@@ -1,7 +1,0 @@
-subdir('0')
-subdir('1')
-subdir('2')
-subdir('3')
-subdir('4')
-subdir('5')
-subdir('6')
