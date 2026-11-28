@@ -133,9 +133,34 @@ Defaults for both modes live in `src/main/cpp/src/layout.cpp`.
 | `src/main/cpp/src/jni.cpp` | session and JNI entry points |
 | `tests/` | host test suite |
 
+## If the screen is black
+
+The app is a platform preview: with no engine linked there is no gameplay, only
+the self-test scene (colour bars, gold border, lit grid, anchored UI boxes).
+A black panel means nothing was presented, and the status block in the top-left
+says why:
+
+* `renderer: N frames (config)` — presentation is working.
+* `renderer: NO FRAMES` with an EGL message — the panel surface or context
+  failed; the message is the `eglGetError` value.
+* cyan fill — the scene framebuffer could not be allocated.
+* magenta fill — the scene rendered but the panel blit failed.
+
+Collect the log with:
+
+```bash
+adb logcat -s hgport:V hgport/gl:V hgport/display:V
+```
+
+and check `Settings → Diagnostics`, which reports the EGL configuration, the
+number of presented frames and any renderer error. Rendering now starts as soon
+as a surface exists, even before a ROM is installed, so the scene and these
+diagnostics are available on a fresh install.
+
 ## Known limitations
 
 * No game engine is linked: the APK runs the bring-up renderer, not the game.
+  An in-app notice explains this on first launch.
 * No audio path yet (the engine owns the ARM7 sound replacement).
 * Not run on Thor hardware in this environment; multi-panel behaviour is
   implemented against the public `DisplayManager`/`Presentation` APIs and

@@ -55,7 +55,14 @@ public:
 
     void SetLayoutText(const std::string &override_text);
 
-    std::string LastError() const { return error_; }
+    std::string LastError() const;
+
+    // Clears both panels to a solid colour. Used as a visible fallback when the
+    // scene target or the blit fails, so a failure never renders as black.
+    void PresentSolidColour(unsigned int rgba);
+
+    int PresentedFrames() const;
+    std::string ConfigSummary() const;
 
 private:
     Renderer();

@@ -42,5 +42,8 @@
     <string name="install_damaged">Installation damaged (%1$s). Use Repair assets.</string>
     <string name="install_missing">No installation yet. Select your ROM.</string>
     <string name="renderer_error">OpenGL ES 3 could not start: %1$s</string>
+    <string name="panel_attach_failed">Panel surface could not be attached. Renderer reports: %1$s</string>
+    <string name="engine_missing_title">Platform build, no gameplay yet</string>
+    <string name="engine_missing_body">This build contains the Android platform layer only. The SoulSilver game engine is not linked, so there is no game to play: what you see is the render-pipeline self-test (colour bars, a grid scene and the adapted UI anchors) proving that both panels, the widened camera, the layout solver and the compositor work.\n\nThe status line at the top shows frame, panel and renderer state. Settings → Diagnostics gives the full picture. The engine port and its remaining work are described in docs/INTEGRATION.md.</string>
     <string name="legal_note">Uses the pokeheartgold decompilation. Pokémon and Pokémon character names are trademarks of Nintendo. This app is not affiliated with or endorsed by Nintendo, Game Freak or Creatures Inc.</string>
 </resources>

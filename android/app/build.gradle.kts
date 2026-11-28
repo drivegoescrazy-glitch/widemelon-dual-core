@@ -12,8 +12,8 @@ android {
         applicationId = "com.pokeheartgold.thor"
         minSdk = 29
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
 
         ndk {
             // AYN Thor (Snapdragon 8 Gen 2) is arm64-v8a.

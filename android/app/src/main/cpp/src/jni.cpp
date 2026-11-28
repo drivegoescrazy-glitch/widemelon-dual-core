@@ -42,7 +42,7 @@ jstring ToJava(JNIEnv *env, const std::string &s) {
 
 std::string EscapeLine(std::string s) {
     for (char &c : s) {
-        if (c == '\n' || c == '\r') c = ' ';
+        if (c == '\n' || c == '\r' || c == ';') c = ' ';
     }
     return s;
 }
@@ -142,7 +142,8 @@ JNIEXPORT jstring JNICALL
 Java_com_pokeheartgold_thor_NativePort_nativeRendererError(JNIEnv *env, jobject, jlong handle) {
     Session *s = reinterpret_cast<Session *>(handle);
     if (!s) return ToJava(env, "no session");
-    return ToJava(env, s->renderer ? "" : s->renderer_error);
+    if (!s->renderer) return ToJava(env, s->renderer_error);
+    return ToJava(env, s->renderer->LastError());
 }
 
 JNIEXPORT jboolean JNICALL
@@ -379,6 +380,10 @@ Java_com_pokeheartgold_thor_NativePort_nativeStatus(JNIEnv *env, jobject, jlong 
     o << "objects_total=" << s->last_total << ";";
     o << "fps=" << s->last_fps << ";";
     o << "frames=" << s->frames << ";";
+    o << "presented=" << (s->renderer ? s->renderer->PresentedFrames() : 0) << ";";
+    o << "egl=" << (s->renderer ? EscapeLine(s->renderer->ConfigSummary()) : "no renderer") << ";";
+    o << "renderer_error="
+      << EscapeLine(s->renderer ? s->renderer->LastError() : s->renderer_error) << ";";
     o << "game_core=" << (CreateGameCore() != nullptr ? 1 : 0) << ";";
     o << "sha256_selfcheck=" << Sha256Hex("abc", 3) << ";";
     o << "sha256_expected=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad;";
@@ -407,9 +412,20 @@ Java_com_pokeheartgold_thor_NativePort_nativeRunDiagnostics(JNIEnv *env, jobject
         o << "expanded aspect = " << ExpandedAspect(s->dual) << "\n";
         o << "camera fovx = " << (s->lens.HorizontalFov() * 180.0 / kPi) << " deg\n";
         o << "panel scale = " << s->dual.scale << " px per DS pixel\n";
+        o << "panels = " << s->panel_pw << "x" << s->panel_ph << ", " << s->panel_sw << "x"
+          << s->panel_sh << (s->has_secondary ? " (both)" : " (single)") << "\n";
         o << "game engine linked = " << (CreateGameCore() != nullptr ? "yes" : "no") << "\n";
     }
-    o << "renderer = " << (s && s->renderer ? "ready" : "unavailable") << "\n";
+    if (s && s->renderer) {
+        o << "renderer = ready, " << s->renderer->PresentedFrames() << " frames presented\n";
+        o << "egl = " << s->renderer->ConfigSummary() << "\n";
+        if (!s->renderer->LastError().empty()) {
+            o << "renderer error = " << s->renderer->LastError() << "\n";
+        }
+    } else {
+        o << "renderer = unavailable " << (s ? s->renderer_error : std::string()) << "\n";
+    }
+    o << "tip: adb logcat -s hgport:V hgport/gl:V hgport/display:V\n";
     return ToJava(env, o.str());
 }
 

@@ -76,6 +76,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback, DualDisplayController.L
         progressView = findViewById(R.id.progress)
         modeButton = findViewById(R.id.btn_mode)
 
+        // Opaque buffers must match the EGL configuration; an RGBA window in
+        // front of an opaque surface is a known black-panel failure mode.
+        primaryView.holder.setFormat(android.graphics.PixelFormat.OPAQUE)
         primaryView.holder.addCallback(this)
         primaryView.setOnTouchListener { _, event ->
             onTouch(false, event)
@@ -85,8 +88,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback, DualDisplayController.L
 
         findViewById<Button>(R.id.btn_import).setOnClickListener { pickRom() }
         modeButton.setOnClickListener { toggleMode() }
-        findViewById<Button>(R.id.btn_settings).setOnClickListener {
-            startActivity(Intent(this, SettingsActivity::class.java).putExtra("handle", handle))
+        findViewById<Button>(R.id.btn_settings).setOnClickListener { openSettings() }
+        findViewById<Button>(R.id.btn_settings_onboarding).apply {
+            visibility = View.VISIBLE
+            setOnClickListener { openSettings() }
         }
 
         displays = DualDisplayController(this, this)
@@ -94,7 +99,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback, DualDisplayController.L
 
         val rendererError = NativePort.nativeRendererError(handle)
         if (rendererError.isNotEmpty()) {
+            android.util.Log.e(TAG, "renderer init failed: $rendererError")
             onboardingText.text = getString(R.string.renderer_error, rendererError)
+            onboarding.visibility = View.VISIBLE
         }
         showModeLabel()
     }
@@ -106,12 +113,12 @@ class MainActivity : Activity(), SurfaceHolder.Callback, DualDisplayController.L
         installed = status["intact"] == "1"
         if (installed) {
             onboarding.visibility = View.GONE
-            startRendering()
         } else {
             showOnboarding(status["error"] ?: status["install_error"] ?: "")
         }
         NativePort.nativeSetLayoutOverride(handle, settings.layoutOverride)
         updatePresentation()
+        startRendering()
         updateStatus()
     }
 
@@ -134,7 +141,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback, DualDisplayController.L
     // ---- rendering --------------------------------------------------------
 
     private fun startRendering() {
-        if (rendering || handle == 0L || !installed) return
+        // Render even before a ROM is installed: the bring-up scene proves the
+        // panels and compositor are alive, and the status line stays visible
+        // over the onboarding panel.
+        if (rendering || handle == 0L) return
         if (primaryWidth == 0 || primaryHeight == 0) return
         rendering = true
         frameCount = 0
@@ -158,6 +168,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback, DualDisplayController.L
         val panel = fields["panel"] ?: "?"
         val panel2 = fields["panel2"] ?: "?"
         val secondary = fields["secondary"] == "1"
+        val presented = fields["presented"]?.toIntOrNull() ?: 0
+        val egl = fields["egl"] ?: "?"
+        val rendererError = fields["renderer_error"] ?: ""
         statusView.text = buildString {
             append(if (settings.mode == SettingsStore.MODE_EXPANDED) "Expanded" else "Classic DS")
             append(" · canvas ").append(String.format(Locale.US, "%.2f", aspect.toDoubleOrNull() ?: 0.0))
@@ -166,12 +179,34 @@ class MainActivity : Activity(), SurfaceHolder.Callback, DualDisplayController.L
             if (secondary) append(" + ").append(panel2) else append(" (single panel)")
             append(" · culled ").append(objects).append("/").append(total)
             append("\n")
-            append(if (core) "game engine linked" else "platform layer only — engine not linked")
+            append(if (presented > 0) "renderer: $presented frames (" else "renderer: NO FRAMES (")
+            append(egl).append(")")
+            if (rendererError.isNotBlank()) append(" — ").append(rendererError)
+            append("\n")
+            append(
+                if (core) "game engine linked"
+                else "no gameplay in this build: game engine not linked (see notice)",
+            )
+        }
+        if (rendering && presented == 0 && rendererError.isNotBlank()) {
+            android.util.Log.e(TAG, "no frames presented: $rendererError ($egl)")
         }
         statusView.visibility = View.VISIBLE
+        if (!core && !settings.engineNoticeShown && !isFinishing) {
+            settings.engineNoticeShown = true
+            AlertDialog.Builder(this)
+                .setTitle(R.string.engine_missing_title)
+                .setMessage(R.string.engine_missing_body)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+        }
     }
 
     // ---- presentation -----------------------------------------------------
+
+    private fun openSettings() {
+        startActivity(Intent(this, SettingsActivity::class.java).putExtra("handle", handle))
+    }
 
     private fun updatePresentation() {
         if (handle == 0L) return
@@ -249,7 +284,13 @@ class MainActivity : Activity(), SurfaceHolder.Callback, DualDisplayController.L
         if (handle == 0L || width == 0 || height == 0) return
         primaryWidth = width
         primaryHeight = height
-        NativePort.nativeAttachSurface(handle, true, holder.surface, width, height)
+        val attached = NativePort.nativeAttachSurface(handle, true, holder.surface, width, height)
+        val err = NativePort.nativeRendererError(handle)
+        android.util.Log.i(
+            TAG,
+            "primary panel ${width}x$height attach=$attached" + if (err.isNotBlank()) " error=$err" else "",
+        )
+        if (!attached) statusView.text = getString(R.string.panel_attach_failed, err)
         updatePresentation()
         if (installed) startRendering() else updateStatus()
     }
@@ -375,6 +416,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, DualDisplayController.L
     }
 
     companion object {
+        private const val TAG = "hgport"
         private const val REQUEST_ROM = 1001
     }
 }

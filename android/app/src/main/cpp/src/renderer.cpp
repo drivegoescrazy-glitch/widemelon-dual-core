@@ -2,6 +2,7 @@
 
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
+#include <android/log.h>
 #include <android/native_window.h>
 
 #include <algorithm>
@@ -11,6 +12,9 @@
 #include <vector>
 
 #include "hgport/timing.h"
+
+#define HGLOG(...) __android_log_print(ANDROID_LOG_INFO, "hgport/gl", __VA_ARGS__)
+#define HGWARN(...) __android_log_print(ANDROID_LOG_WARN, "hgport/gl", __VA_ARGS__)
 
 namespace hgport {
 namespace {
@@ -163,6 +167,9 @@ public:
     GLuint vao = 0, vbo = 0;
     GLuint scene_fbo = 0, scene_tex = 0, scene_depth = 0;
     int scene_w = 0, scene_h = 0;
+    int presented = 0;
+    std::string config_summary = "none";
+    bool present_error_logged = false;
 
     DualLayout layout;
     ScreenMode mode = ScreenMode::Expanded;
@@ -174,7 +181,7 @@ public:
     void DestroySurface(EGLSurface *s);
     bool EnsureSceneTarget(int w, int h);
     void DrawGeometry(const std::vector<Vertex> &verts, const Mat4 &mvp);
-    void PresentFromFbo(int fbo, int fbo_w, int fbo_h);
+    bool PresentFromFbo(int fbo, int fbo_w, int fbo_h);
     void RenderUiOverlay(const LayoutInput &input, ScreenMode mode, float ui_scale,
                          std::vector<Vertex> *verts);
     void Shutdown();
@@ -186,37 +193,73 @@ bool Renderer::Impl::Init(std::string *err) {
         *err = "EGL is not available on this device";
         return false;
     }
-    const EGLint attribs[] = {EGL_SURFACE_TYPE,
-                              EGL_WINDOW_BIT | EGL_PBUFFER_BIT,
-                              EGL_RENDERABLE_TYPE,
-                              EGL_OPENGL_ES3_BIT,
-                              EGL_RED_SIZE,
-                              8,
-                              EGL_GREEN_SIZE,
-                              8,
-                              EGL_BLUE_SIZE,
-                              8,
-                              EGL_ALPHA_SIZE,
-                              8,
-                              EGL_DEPTH_SIZE,
-                              16,
-                              EGL_NONE};
-    EGLint num = 0;
-    if (!eglChooseConfig(display, attribs, &config, 1, &num) || num == 0) {
-        *err = "no EGL config supports OpenGL ES 3";
+    EGLint egl_major = 0, egl_minor = 0;
+    eglInitialize(display, &egl_major, &egl_minor);
+    if (!eglBindAPI(EGL_OPENGL_ES_API)) {
+        *err = "cannot bind the OpenGL ES API";
         return false;
     }
+
+    // Alpha-less configurations are tried first: a SurfaceView is opaque by
+    // default and an RGBA8888 config on an opaque window is a classic cause of
+    // a black panel on some drivers.
+    struct Candidate {
+        EGLint alpha;
+        EGLint depth;
+        const char *name;
+    };
+    const Candidate candidates[] = {
+        {0, 16, "RGB888 + D16"},
+        {8, 16, "RGBA8888 + D16"},
+        {0, 0, "RGB888 no depth"},
+        {8, 0, "RGBA8888 no depth"},
+    };
+    EGLint num = 0;
+    bool have_config = false;
+    for (const Candidate &c : candidates) {
+        const EGLint attribs[] = {EGL_SURFACE_TYPE,
+                                  EGL_WINDOW_BIT | EGL_PBUFFER_BIT,
+                                  EGL_RENDERABLE_TYPE,
+                                  EGL_OPENGL_ES3_BIT,
+                                  EGL_RED_SIZE,
+                                  8,
+                                  EGL_GREEN_SIZE,
+                                  8,
+                                  EGL_BLUE_SIZE,
+                                  8,
+                                  EGL_ALPHA_SIZE,
+                                  c.alpha,
+                                  EGL_DEPTH_SIZE,
+                                  c.depth,
+                                  EGL_NONE};
+        EGLConfig picked = nullptr;
+        num = 0;
+        if (eglChooseConfig(display, attribs, &picked, 1, &num) && num > 0) {
+            config = picked;
+            config_summary = c.name;
+            have_config = true;
+            break;
+        }
+    }
+    if (!have_config) {
+        *err = "no EGL config supports OpenGL ES 3 (eglGetError 0x" +
+               std::to_string(static_cast<unsigned>(eglGetError())) + ")";
+        return false;
+    }
+    HGLOG("EGL %d.%d, config %s", static_cast<int>(egl_major), static_cast<int>(egl_minor),
+          config_summary.c_str());
     const EGLint ctx_attribs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
     context = eglCreateContext(display, config, EGL_NO_CONTEXT, ctx_attribs);
     if (context == EGL_NO_CONTEXT) {
-        *err = "cannot create an OpenGL ES 3 context";
+        *err = "cannot create an OpenGL ES 3 context (0x" +
+               std::to_string(static_cast<unsigned>(eglGetError())) + ")";
         return false;
     }
     const EGLint pb_attribs[] = {EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE};
     pbuffer = eglCreatePbufferSurface(display, config, pb_attribs);
-    if (pbuffer == EGL_NO_SURFACE ||
-        !eglMakeCurrent(display, pbuffer, pbuffer, context)) {
-        *err = "cannot make the GL context current";
+    if (pbuffer == EGL_NO_SURFACE || !eglMakeCurrent(display, pbuffer, pbuffer, context)) {
+        *err = "cannot make the GL context current (0x" +
+               std::to_string(static_cast<unsigned>(eglGetError())) + ")";
         return false;
     }
     program = BuildProgram();
@@ -224,6 +267,7 @@ bool Renderer::Impl::Init(std::string *err) {
         *err = "cannot build the GL program";
         return false;
     }
+    HGLOG("GL renderer: %s", reinterpret_cast<const char *>(glGetString(GL_RENDERER)));
     glGenVertexArrays(1, &vao);
     glGenBuffers(1, &vbo);
     glGenFramebuffers(1, &scene_fbo);
@@ -301,6 +345,27 @@ void Renderer::Impl::RenderUiOverlay(const LayoutInput &input, ScreenMode mode, 
         std::string err;
         layout_engine.Parse(text, &err);
     }
+    // Presentation proof: colour bars and a border. Seeing these means the
+    // EGL panels and the compositor are alive even before any engine exists.
+    const float bar_h = 10.0f;
+    for (int i = 0; i < 8; ++i) {
+        const float c[4] = {(i & 1) ? 0.95f : 0.12f, (i & 2) ? 0.90f : 0.16f,
+                            (i & 4) ? 0.95f : 0.22f, 1.0f};
+        PushCanvasQuad(*verts,
+                       RectF{input.combined.w * i / 8.0f, 0.0f, input.combined.w / 8.0f, bar_h},
+                       input.combined.h, c);
+    }
+    const float edge[4] = {0.95f, 0.85f, 0.35f, 1.0f};
+    const float border = 2.0f;
+    PushCanvasQuad(*verts, RectF{0.0f, 0.0f, input.combined.w, border}, input.combined.h, edge);
+    PushCanvasQuad(*verts,
+                   RectF{0.0f, input.combined.h - border, input.combined.w, border},
+                   input.combined.h, edge);
+    PushCanvasQuad(*verts, RectF{0.0f, 0.0f, border, input.combined.h}, input.combined.h, edge);
+    PushCanvasQuad(*verts,
+                   RectF{input.combined.w - border, 0.0f, border, input.combined.h},
+                   input.combined.h, edge);
+
     const std::vector<SolvedNode> solved = layout_engine.Solve(input);
     for (const SolvedNode &s : solved) {
         float color[4];
@@ -309,12 +374,19 @@ void Renderer::Impl::RenderUiOverlay(const LayoutInput &input, ScreenMode mode, 
     }
 }
 
-void Renderer::Impl::PresentFromFbo(int fbo, int fbo_w, int fbo_h) {
-    if (fbo_w <= 0 || fbo_h <= 0) return;
+bool Renderer::Impl::PresentFromFbo(int fbo, int fbo_w, int fbo_h) {
+    if (fbo_w <= 0 || fbo_h <= 0) return false;
     glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+    bool any = false;
     auto blit = [&](EGLSurface surface, int w, int h, const RectF &slice, const RectF &dst) {
         if (surface == EGL_NO_SURFACE || w <= 0 || h <= 0 || dst.empty()) return;
-        if (!MakeCurrent(surface, w, h)) return;
+        if (!MakeCurrent(surface, w, h)) {
+            if (!present_error_logged) {
+                HGWARN("eglMakeCurrent failed (0x%x)", static_cast<unsigned>(eglGetError()));
+                present_error_logged = true;
+            }
+            return;
+        }
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
         glClearColor(0.04f, 0.04f, 0.06f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
@@ -330,7 +402,17 @@ void Renderer::Impl::PresentFromFbo(int fbo, int fbo_w, int fbo_h) {
         const int dy1 = h - static_cast<int>(dst.y);
         glBlitFramebuffer(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, GL_COLOR_BUFFER_BIT,
                           GL_NEAREST);
-        eglSwapBuffers(display, surface);
+        const GLenum gl_err = glGetError();
+        if (gl_err != GL_NO_ERROR && !present_error_logged) {
+            HGWARN("glBlitFramebuffer failed (0x%x)", gl_err);
+            present_error_logged = true;
+        }
+        if (eglSwapBuffers(display, surface)) {
+            any = true;
+        } else if (!present_error_logged) {
+            HGWARN("eglSwapBuffers failed (0x%x)", static_cast<unsigned>(eglGetError()));
+            present_error_logged = true;
+        }
     };
 
     if (mode == ScreenMode::ClassicDs || layout.classic) {
@@ -345,6 +427,8 @@ void Renderer::Impl::PresentFromFbo(int fbo, int fbo_w, int fbo_h) {
              layout.secondary_dst);
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (any) ++presented;
+    return any;
 }
 
 void Renderer::Impl::Shutdown() {
@@ -482,6 +566,9 @@ SceneStats Renderer::RenderBringUpScene(double time_seconds, const LayoutInput &
     fbo_w = std::max(256, std::min(fbo_w, 4096));
     if (!d.EnsureSceneTarget(fbo_w, fbo_h)) {
         d.error = "cannot allocate the scene target";
+        // Still prove that the panels accept frames: a solid colour on both
+        // surfaces is better than a black screen with no diagnosis.
+        PresentSolidColour(0xFF00FFFFu);
         return stats;
     }
 
@@ -538,7 +625,9 @@ SceneStats Renderer::RenderBringUpScene(double time_seconds, const LayoutInput &
 
     glBindFramebuffer(GL_FRAMEBUFFER, d.scene_fbo);
     glViewport(0, 0, fbo_w, fbo_h);
-    glClearColor(0.05f, 0.06f, 0.09f, 1.0f);
+    // Bright enough to be unmistakable on an OLED panel: a black screen must
+    // mean "nothing presented", never "the bring-up scene is too dark".
+    glClearColor(0.12f, 0.20f, 0.34f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glEnable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
@@ -581,8 +670,43 @@ SceneStats Renderer::RenderBringUpScene(double time_seconds, const LayoutInput &
     stats.fovx_deg = effective.HorizontalFov() * 180.0 / kPi;
     (void)integer_scale;
 
-    d.PresentFromFbo(d.scene_fbo, fbo_w, fbo_h);
+    if (!d.PresentFromFbo(d.scene_fbo, fbo_w, fbo_h)) {
+        PresentSolidColour(0xFFFF00FFu);
+    }
     return stats;
+}
+
+void Renderer::PresentSolidColour(unsigned int rgba) {
+    Impl &d = *impl_;
+    if (d.display == EGL_NO_DISPLAY) return;
+    const float r = ((rgba >> 24) & 0xFF) / 255.0f;
+    const float g = ((rgba >> 16) & 0xFF) / 255.0f;
+    const float b = ((rgba >> 8) & 0xFF) / 255.0f;
+    auto paint = [&](EGLSurface surface, int w, int h) {
+        if (surface == EGL_NO_SURFACE || w <= 0 || h <= 0) return;
+        if (!d.MakeCurrent(surface, w, h)) {
+            HGWARN("present-solid: eglMakeCurrent failed (0x%x)",
+                   static_cast<unsigned>(eglGetError()));
+            return;
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glClearColor(r, g, b, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        eglSwapBuffers(d.display, surface);
+    };
+    paint(d.primary_surface, d.primary_w, d.primary_h);
+    paint(d.secondary_surface, d.secondary_w, d.secondary_h);
+}
+
+int Renderer::PresentedFrames() const { return impl_->presented; }
+
+std::string Renderer::LastError() const {
+    if (impl_ && !impl_->error.empty()) return impl_->error;
+    return error_;
+}
+
+std::string Renderer::ConfigSummary() const {
+    return impl_->config_summary + (impl_->error.empty() ? "" : (" / " + impl_->error));
 }
 
 void Renderer::PresentTexture(unsigned int texture, int canvas_width, int canvas_height,

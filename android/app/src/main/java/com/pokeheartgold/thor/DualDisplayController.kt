@@ -111,6 +111,7 @@ class DualDisplayController(
         init {
             val root = FrameLayout(context)
             root.setBackgroundColor(0xFF000000.toInt())
+            surfaceView.holder.setFormat(android.graphics.PixelFormat.OPAQUE)
             root.addView(
                 surfaceView,
                 FrameLayout.LayoutParams(
@@ -123,6 +124,9 @@ class DualDisplayController(
             surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: SurfaceHolder) {
                     surface = holder.surface
+                    width = holder.surfaceFrame.width()
+                    height = holder.surfaceFrame.height()
+                    Log.i(TAG, "secondary surface created ${width}x$height")
                     listener.onSecondarySurface(surface, width, height)
                 }
 

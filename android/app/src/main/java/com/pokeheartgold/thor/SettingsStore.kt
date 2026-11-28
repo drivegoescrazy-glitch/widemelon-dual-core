@@ -47,4 +47,9 @@ class SettingsStore(context: Context) {
     var layoutOverride: String
         get() = prefs.getString("layout_override", "") ?: ""
         set(value) = prefs.edit().putString("layout_override", value).apply()
+
+    /** One-time notice that this build has no game engine linked. */
+    var engineNoticeShown: Boolean
+        get() = prefs.getBoolean("engine_notice", false)
+        set(value) = prefs.edit().putBoolean("engine_notice", value).apply()
 }
