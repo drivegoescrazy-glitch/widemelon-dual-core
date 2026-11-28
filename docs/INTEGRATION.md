@@ -50,7 +50,7 @@ about panels, hinges, scaling and anchoring stays in the platform layer.
 | Dual displays | `DisplayManager` discovery, `Presentation` per panel, hot-plug handling, independent EGL surfaces from one context, slice compositor with `GL_NEAREST` | APK build + code review; **not** run on a Thor |
 | Android build | Gradle 8.7 + AGP 8.4 + NDK 26.1, arm64-v8a, minSdk 29 | `assembleDebug` succeeds, APK contains `lib/arm64-v8a/libhgport.so` (AArch64, 17 JNI exports) |
 
-Host tests: 105 checks, all passing (`android/tests`, run with g++ or CTest).
+Host tests: 128 checks, all passing (`android/tests`, run with g++ or CTest).
 
 ## 3. What the engine must provide
 

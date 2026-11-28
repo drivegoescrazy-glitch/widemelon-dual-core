@@ -458,6 +458,44 @@ static void TestWidescreen() {
     // Outside the letterbox is not a touch.
     CHECK(!MapTouchToDs(classic, ScreenMode::ClassicDs, true, -50.0f, 10.0f, &ds_x, &ds_y, &sub));
 
+    // Bottom-screen fullscreen: the lower panel is filled by stretching the
+    // touch screen up to its edges instead of fitting a 4:3 image with bars.
+    CHECK(!classic.secondary_fullscreen);
+    const DualLayout filled =
+        ComputeDualLayout(ScreenMode::ClassicDs, primary, secondary, 0.0f, true, true, 1.0f, true);
+    CHECK(filled.secondary_fullscreen);
+    CHECK_NEAR(filled.secondary_dst.x, secondary.x, 1e-4);
+    CHECK_NEAR(filled.secondary_dst.y, secondary.y, 1e-4);
+    CHECK_NEAR(filled.secondary_dst.w, secondary.w, 1e-4);
+    CHECK_NEAR(filled.secondary_dst.h, secondary.h, 1e-4);
+    // It grows upward and sideways out of the letterboxed slot...
+    CHECK(filled.secondary_dst.y < classic.secondary_dst.y);
+    CHECK(filled.secondary_dst.w > classic.secondary_dst.w);
+    // ...while the top screen keeps its native proportions.
+    CHECK_NEAR(filled.primary_dst.w, classic.primary_dst.w, 1e-4);
+    CHECK_NEAR(filled.primary_dst.h, classic.primary_dst.h, 1e-4);
+    // The filled panel is touchable edge to edge, including the band that was
+    // letterbox before, and the touch still lands in DS coordinates.
+    const float top_y = 8.0f;
+    CHECK(!MapTouchToDs(classic, ScreenMode::ClassicDs, true, 620.0f, top_y, &ds_x, &ds_y, &sub));
+    CHECK(MapTouchToDs(filled, ScreenMode::ClassicDs, true, 620.0f, top_y, &ds_x, &ds_y, &sub));
+    CHECK(ds_y < 4.0f);
+    CHECK(sub);
+
+    // Expanded mode fills the panel the same way, from the same slice: only the
+    // destination geometry changes.
+    const DualLayout filled_expanded =
+        ComputeDualLayout(ScreenMode::Expanded, primary, secondary, 40.0f, true, true, 1.0f, true);
+    CHECK(filled_expanded.secondary_fullscreen);
+    CHECK_NEAR(filled_expanded.secondary_dst.w, secondary.w, 1e-4);
+    CHECK_NEAR(filled_expanded.secondary_dst.h, secondary.h, 1e-4);
+    CHECK_NEAR(filled_expanded.secondary_slice.x, layout.secondary_slice.x, 1e-5);
+    CHECK_NEAR(filled_expanded.secondary_slice.w, layout.secondary_slice.w, 1e-5);
+    // With no second panel there is nothing to fill.
+    const DualLayout single =
+        ComputeDualLayout(ScreenMode::Expanded, primary, RectF{}, 0.0f, true, true, 1.0f, true);
+    CHECK(!single.secondary_fullscreen);
+
     // Frustum AABB culling accepts objects straddling a plane.
     const float mn[3] = {-1000, -1000, -1000};
     const float mx[3] = {1000, 1000, 1000};

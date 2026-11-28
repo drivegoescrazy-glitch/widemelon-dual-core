@@ -81,10 +81,10 @@ public:
                               static_cast<float>(panel_sh)};
         if (!has_secondary) {
             dual = ComputeDualLayout(ScreenMode::ClassicDs, primary, RectF{}, 0.0f, integer_scale,
-                                     gap_is_hole, uiScale);
+                                     gap_is_hole, uiScale, false);
         } else {
             dual = ComputeDualLayout(mode, primary, secondary, gap_px, integer_scale, gap_is_hole,
-                                     uiScale);
+                                     uiScale, bottom_fullscreen);
         }
         renderer->SetPresentation(dual, mode);
         ui_scale = uiScale;
@@ -105,6 +105,7 @@ public:
     float gap_px = 0.0f;
     bool integer_scale = true;
     bool gap_is_hole = false;
+    bool bottom_fullscreen = false;
     float ui_scale = 1.0f;
     double elapsed_seconds = 0.0;
     int last_visible = 0;
@@ -191,7 +192,8 @@ Java_com_pokeheartgold_thor_NativePort_nativeDetachSurface(JNIEnv *, jobject, jl
 JNIEXPORT void JNICALL
 Java_com_pokeheartgold_thor_NativePort_nativeSetPresentation(
     JNIEnv *, jobject, jlong handle, jint mode, jint pw, jint ph, jint sw, jint sh, jfloat gap,
-    jboolean integer_scale, jboolean gap_is_hole, jfloat ui_scale) {
+    jboolean integer_scale, jboolean gap_is_hole, jfloat ui_scale,
+    jboolean bottom_fullscreen) {
     Session *s = reinterpret_cast<Session *>(handle);
     if (!s) return;
     s->mode = mode == 0 ? ScreenMode::Expanded : ScreenMode::ClassicDs;
@@ -203,6 +205,7 @@ Java_com_pokeheartgold_thor_NativePort_nativeSetPresentation(
     s->gap_px = gap;
     s->integer_scale = integer_scale != 0u;
     s->gap_is_hole = gap_is_hole != 0u;
+    s->bottom_fullscreen = bottom_fullscreen != 0u;
     s->RecomputeLayout(ui_scale);
 }
 
@@ -378,6 +381,7 @@ Java_com_pokeheartgold_thor_NativePort_nativeStatus(JNIEnv *env, jobject, jlong 
     o << "panel=" << s->panel_pw << "x" << s->panel_ph << ";";
     o << "panel2=" << s->panel_sw << "x" << s->panel_sh << ";";
     o << "gap=" << s->gap_px << ";";
+    o << "bottom_fullscreen=" << (s->bottom_fullscreen ? 1 : 0) << ";";
     o << "canvas_aspect=" << ExpandedAspect(s->dual) << ";";
     o << "scale=" << s->dual.scale << ";";
     o << "objects_visible=" << s->last_visible << ";";
@@ -429,6 +433,9 @@ Java_com_pokeheartgold_thor_NativePort_nativeRunDiagnostics(JNIEnv *env, jobject
         o << "expanded aspect = " << ExpandedAspect(s->dual) << "\n";
         o << "camera fovx = " << (s->lens.HorizontalFov() * 180.0 / kPi) << " deg\n";
         o << "panel scale = " << s->dual.scale << " px per DS pixel\n";
+        o << "bottom screen = "
+          << (s->bottom_fullscreen ? "filled panel (stretched)" : "native proportions")
+          << "\n";
         o << "panels = " << s->panel_pw << "x" << s->panel_ph << ", " << s->panel_sw << "x"
           << s->panel_sh << (s->has_secondary ? " (both)" : " (single)") << "\n";
         o << "game engine bootable = " << (CreateGameCore() != nullptr ? "yes" : "no") << "\n";

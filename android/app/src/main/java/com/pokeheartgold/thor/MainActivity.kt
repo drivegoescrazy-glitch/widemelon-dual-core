@@ -222,6 +222,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback, DualDisplayController.L
             settings.integerScale,
             settings.gapIsHole,
             settings.uiScale,
+            settings.bottomFullscreen,
         )
     }
 

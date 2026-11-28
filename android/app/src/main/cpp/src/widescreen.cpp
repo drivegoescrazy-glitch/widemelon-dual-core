@@ -158,9 +158,11 @@ RectF FitScreen(const RectF &panel, int src_w, int src_h, bool integer_scale, fl
 
 DualLayout ComputeDualLayout(ScreenMode mode, const RectF &primary_px,
                              const RectF &secondary_px, float gap_px, bool integer_scale,
-                             bool gap_is_hole, float ui_scale) {
+                             bool gap_is_hole, float ui_scale,
+                             bool secondary_fullscreen) {
     DualLayout layout;
     layout.has_secondary = !secondary_px.empty();
+    layout.secondary_fullscreen = secondary_fullscreen && layout.has_secondary;
     if (ui_scale <= 0.0f) ui_scale = 1.0f;
 
     if (mode == ScreenMode::ClassicDs || !layout.has_secondary) {
@@ -177,6 +179,9 @@ DualLayout ComputeDualLayout(ScreenMode mode, const RectF &primary_px,
         layout.secondary_slice = RectF{0.0f, 0.0f, 1.0f, 1.0f};
         // Scale is derived from the rendered height so UI in DS units maps 1:1.
         layout.scale = layout.primary_dst.h / static_cast<float>(kDsScreenHeight);
+        // Fullscreen bottom screen: stretch the touch panel up to the panel
+        // edges instead of centring a letterboxed 4:3 image.
+        if (layout.secondary_fullscreen) layout.secondary_dst = secondary_px;
         return layout;
     }
 
@@ -208,6 +213,8 @@ DualLayout ComputeDualLayout(ScreenMode mode, const RectF &primary_px,
     layout.secondary_dst =
         RectF{secondary_px.x, secondary_px.y + (secondary_px.h - dst_h) * 0.5f, secondary_px.w,
               dst_h};
+    // Fullscreen bottom screen: the same slice, stretched to fill the panel.
+    if (layout.secondary_fullscreen) layout.secondary_dst = secondary_px;
     return layout;
 }
 

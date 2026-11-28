@@ -28,6 +28,7 @@
     <string name="gap_is_hole">Leave a dead band for the physical hinge (no content hidden behind it)</string>
     <string name="ui_scale_value">Interface scale: %1$s×</string>
     <string name="integer_scale">Whole-number pixel scaling (crisp pixel art)</string>
+    <string name="bottom_fullscreen">Stretch the bottom screen to fill its panel (fullscreen)</string>
 
     <string name="installation">Installation</string>
     <string name="repair_assets">Repair assets…</string>

@@ -65,6 +65,8 @@ struct DualLayout {
     bool has_secondary = false;
     bool classic = false;     // true: each panel shows its own DS screen
     float gap_band = 0.0f;    // logical width of the hinge band (0 when compact)
+    // The lower panel is filled by stretching instead of fitting 4:3 with bars.
+    bool secondary_fullscreen = false;
 };
 
 // Computes the presentation for the current panel geometry.
@@ -73,9 +75,14 @@ struct DualLayout {
 //   integer_scale: keep pixel-art at whole-number scale factors
 //   gap_is_hole: content continues behind the hinge (true) or the two images are
 //                placed edge to edge (false)
+//   secondary_fullscreen: stretch the bottom screen up to the edges of the lower
+//                panel (fullscreen) instead of keeping native proportions with
+//                letterbox bars. Geometry, not content, changes: the same slice
+//                is drawn into a taller/wider destination.
 DualLayout ComputeDualLayout(ScreenMode mode, const RectF &primary_px,
                              const RectF &secondary_px, float gap_px, bool integer_scale,
-                             bool gap_is_hole, float ui_scale);
+                             bool gap_is_hole, float ui_scale,
+                             bool secondary_fullscreen = false);
 
 // Aspect ratio the game camera must use for the expanded presentation.
 double ExpandedAspect(const DualLayout &layout);

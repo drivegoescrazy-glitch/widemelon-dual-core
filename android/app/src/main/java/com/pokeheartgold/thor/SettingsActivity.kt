@@ -83,6 +83,12 @@ class SettingsActivity : Activity() {
         integerScale.isChecked = settings.integerScale
         integerScale.setOnCheckedChangeListener { _, checked -> settings.integerScale = checked }
 
+        val bottomFullscreen = findViewById<CheckBox>(R.id.bottom_fullscreen)
+        bottomFullscreen.isChecked = settings.bottomFullscreen
+        bottomFullscreen.setOnCheckedChangeListener { _, checked ->
+            settings.bottomFullscreen = checked
+        }
+
         val gapHole = findViewById<CheckBox>(R.id.gap_hole)
         gapHole.isChecked = settings.gapIsHole
         gapHole.setOnCheckedChangeListener { _, checked -> settings.gapIsHole = checked }

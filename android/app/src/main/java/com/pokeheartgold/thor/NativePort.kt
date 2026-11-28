@@ -43,6 +43,7 @@ object NativePort {
         integerScale: Boolean,
         gapIsHole: Boolean,
         uiScale: Float,
+        bottomFullscreen: Boolean,
     )
 
     external fun nativeRenderFrame(handle: Long, frameTimeNanos: Long)
