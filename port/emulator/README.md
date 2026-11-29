@@ -10,6 +10,21 @@ This folder holds two APKs:
 The 60fps build is signed with a different key, so the official app must be
 uninstalled before installing it. Saves survive the uninstall.
 
+## SNES support — the fork, started
+
+[`fork/`](fork) is the beginning of the fork that adds a **second emulation
+core** so the same app also plays Super Nintendo games: bsnes-hd behind a small
+libretro host, with its real widescreen modes, plus the layout-pack loader that
+fills the bottom display. The DS path is untouched.
+
+It is a patch against upstream v1.1.0, not an APK. It applies cleanly and its
+pack data validates, but it has **not been compiled or run** here, because this
+workspace has no JDK/Android SDK/NDK. Details, build steps and what is still
+missing: [`fork/README.md`](fork/README.md).
+
+The Super Mario World pack in [`layout-packs/`](layout-packs) is ready for it,
+including bottom-screen values read from work RAM.
+
 
 `widemelon-v1.1.0.apk` is a **verbatim, unmodified copy** of the WideMelon
 Android v1.1.0 release, mirrored here so it can be downloaded from this

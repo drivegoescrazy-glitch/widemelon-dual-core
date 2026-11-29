@@ -1,0 +1,24 @@
+{
+  "formatVersion": 1,
+  "generated": "2026-11-29",
+  "packs": [
+    {
+      "id": "super-mario-world",
+      "name": "Super Mario World",
+      "system": "snes",
+      "version": "1.1.0",
+      "author": "widemelon-dual-core layout packs",
+      "licence": "CC0-1.0",
+      "modes": [
+        "native",
+        "wide-16-10",
+        "wide-16-9",
+        "wide-2-1",
+        "wide-21-9"
+      ],
+      "bytes": 4615,
+      "sha256": "0ed326c56182c500fa7575be7ed68435f2af7476e523e502d9e163b9c0db2d6f",
+      "url": "https://raw.githubusercontent.com/drivegoescrazy-glitch/widemelon-dual-core/master/port/emulator/layout-packs/packs/super-mario-world.json"
+    }
+  ]
+}

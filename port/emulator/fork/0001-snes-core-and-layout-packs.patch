@@ -1,0 +1,3358 @@
+diff --git a/app/CMakeLists.txt b/app/CMakeLists.txt
+index 7ff68fd..4b3e003 100644
+--- a/app/CMakeLists.txt
++++ b/app/CMakeLists.txt
+@@ -129,6 +129,14 @@ if (TARGET core)
+ endif()
+ 
+ add_subdirectory("${ANDROID_CPP_DIR}/oboe" ./oboe)
++
++# SNES core: bsnes-hd (with its PPU widescreen hack) behind a small libretro
++# host. Built as its own library and only loaded when a SNES game starts.
++# Pass -DSNES_CORE_ENABLED=0 to build the DS-only app without fetching bsnes-hd.
++option(SNES_CORE_ENABLED "Build the SNES core (fetches bsnes-hd at configure time)" ON)
++if (SNES_CORE_ENABLED)
++    add_subdirectory("${ANDROID_CPP_DIR}/snes" ./snes)
++endif ()
+ add_subdirectory("${ANDROID_CPP_DIR}/faad2" ./faad2)
+ add_subdirectory("${ANDROID_CPP_DIR}/rcheevos" ./rcheevos)
+ add_subdirectory("${ANDROID_CPP_DIR}/enet" ./enet)
+diff --git a/app/proguard-rules.pro b/app/proguard-rules.pro
+index c11b61e..5b68b79 100644
+--- a/app/proguard-rules.pro
++++ b/app/proguard-rules.pro
+@@ -22,6 +22,9 @@
+ 
+ -keepclassmembers enum * { *; }
+ 
++# JNI entry points are looked up by class and method name from libsnescore.so.
++-keep class me.magnum.melonds.snes.SnesEmulator { *; }
++
+ -keep class me.magnum.melonds.domain.model.RendererConfiguration { *; }
+ -keep class me.magnum.melonds.domain.model.FirmwareConfiguration { *; }
+ -keep class me.magnum.melonds.domain.model.EmulatorConfiguration { *; }
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 08f0a0c..3c374c1 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -98,6 +98,32 @@
+                 <category android:name="android.intent.category.DEFAULT" />
+             </intent-filter>
+         </activity>
++        <activity
++            android:name=".ui.snes.SnesEmulatorActivity"
++            android:theme="@style/EmulatorTheme"
++            android:configChanges="keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|keyboard|uiMode"
++            android:launchMode="singleTask"
++            android:exported="true">
++            <intent-filter>
++                <action android:name="android.intent.action.VIEW" />
++                <category android:name="android.intent.category.DEFAULT" />
++                <category android:name="android.intent.category.BROWSABLE" />
++                <data android:mimeType="application/x-snes-rom" />
++            </intent-filter>
++            <intent-filter>
++                <action android:name="android.intent.action.VIEW" />
++                <category android:name="android.intent.category.DEFAULT" />
++                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.sfc" />
++                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.smc" />
++                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.swc" />
++                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.fig" />
++            </intent-filter>
++        </activity>
++        <activity
++            android:name=".ui.layoutpacks.LayoutPacksActivity"
++            android:label="@string/snes_packs_title"
++            android:parentActivityName=".ui.romlist.RomListActivity"
++            android:exported="false" />
+         <activity
+             android:name=".ui.welcome.WelcomeActivity"
+             android:exported="false" />
+diff --git a/app/src/main/cpp/snes/CMakeLists.txt b/app/src/main/cpp/snes/CMakeLists.txt
+new file mode 100644
+index 0000000..4e2deee
+--- /dev/null
++++ b/app/src/main/cpp/snes/CMakeLists.txt
+@@ -0,0 +1,105 @@
++cmake_minimum_required(VERSION 3.18)
++project(snescore C CXX)
++
++# The SNES core is bsnes-hd, which is the only SNES emulator core that can draw
++# real extra columns beside the 256 pixel picture (its PPU "Widescreen" hack).
++# It is fetched at configure time rather than vendored, the same way the app
++# already fetches libadrenotools, so the repository carries no third party tree.
++set(BSNES_HD_REVISION "fc26b25ea236f0f877f0265d2a2c37dfd93dfde9")
++
++include(FetchContent)
++FetchContent_Declare(
++        bsnes_hd
++        GIT_REPOSITORY https://github.com/DerKoun/bsnes-hd.git
++        GIT_TAG ${BSNES_HD_REVISION}
++        GIT_SHALLOW TRUE
++)
++FetchContent_MakeAvailable(bsnes_hd)
++
++set(BSNES_ROOT "${bsnes_hd_SOURCE_DIR}")
++set(BSNES_DIR "${BSNES_ROOT}/bsnes")
++
++# Exactly the translation units bsnes-hd's own libretro Android.mk builds. The
++# libretro target (target-libretro/libretro.cpp) is the part that owns the
++# widescreen PPU hacks and reads the core options the layout packs set.
++set(BSNES_CORE_SOURCES
++        "${BSNES_DIR}/target-libretro/libretro.cpp"
++        "${BSNES_DIR}/emulator/emulator.cpp"
++        "${BSNES_ROOT}/libco/libco.c"
++        "${BSNES_DIR}/filter/filter.cpp"
++        "${BSNES_DIR}/lzma/lzma.cpp"
++        "${BSNES_DIR}/sfc/interface/interface.cpp"
++        "${BSNES_DIR}/sfc/system/system.cpp"
++        "${BSNES_DIR}/sfc/controller/controller.cpp"
++        "${BSNES_DIR}/sfc/cartridge/cartridge.cpp"
++        "${BSNES_DIR}/sfc/memory/memory.cpp"
++        "${BSNES_DIR}/sfc/cpu/cpu.cpp"
++        "${BSNES_DIR}/sfc/smp/smp.cpp"
++        "${BSNES_DIR}/sfc/dsp/dsp.cpp"
++        "${BSNES_DIR}/sfc/ppu/ppu.cpp"
++        "${BSNES_DIR}/sfc/ppu-fast/ppu.cpp"
++        "${BSNES_DIR}/sfc/expansion/expansion.cpp"
++        "${BSNES_DIR}/sfc/coprocessor/coprocessor.cpp"
++        "${BSNES_DIR}/sfc/slot/slot.cpp"
++        "${BSNES_DIR}/gb/Core/apu.c"
++        "${BSNES_DIR}/gb/Core/camera.c"
++        "${BSNES_DIR}/gb/Core/display.c"
++        "${BSNES_DIR}/gb/Core/gb.c"
++        "${BSNES_DIR}/gb/Core/joypad.c"
++        "${BSNES_DIR}/gb/Core/mbc.c"
++        "${BSNES_DIR}/gb/Core/memory.c"
++        "${BSNES_DIR}/gb/Core/printer.c"
++        "${BSNES_DIR}/gb/Core/random.c"
++        "${BSNES_DIR}/gb/Core/rewind.c"
++        "${BSNES_DIR}/gb/Core/save_state.c"
++        "${BSNES_DIR}/gb/Core/sgb.c"
++        "${BSNES_DIR}/gb/Core/sm83_cpu.c"
++        "${BSNES_DIR}/gb/Core/symbol_hash.c"
++        "${BSNES_DIR}/gb/Core/timing.c"
++        "${BSNES_DIR}/processor/arm7tdmi/arm7tdmi.cpp"
++        "${BSNES_DIR}/processor/spc700/spc700.cpp"
++        "${BSNES_DIR}/processor/wdc65816/wdc65816.cpp"
++)
++
++add_library(snescore SHARED
++        SnesCoreJni.cpp
++        SnesLibretroHost.cpp
++        SnesAudioOutput.cpp
++        ${BSNES_CORE_SOURCES}
++)
++
++target_include_directories(snescore PRIVATE
++        "${BSNES_ROOT}"
++        "${BSNES_DIR}"
++        "${BSNES_DIR}/target-libretro"
++)
++
++target_compile_definitions(snescore PRIVATE
++        __LIBRETRO__
++        GB_INTERNAL
++        DISABLE_DEBUGGER
++        PLATFORM_ANDROID
++)
++
++target_compile_options(snescore PRIVATE
++        -fomit-frame-pointer
++        -ffast-math
++        -Wno-multichar
++        -fno-strict-aliasing
++)
++
++# Only the C++ translation units take the C++ dialect and C++-only warnings;
++# libco and the Game Boy sources are C.
++target_compile_options(snescore PRIVATE
++        $<$<COMPILE_LANGUAGE:CXX>:-std=c++17>
++        $<$<COMPILE_LANGUAGE:CXX>:-Wno-narrowing>
++)
++
++find_library(android-lib android)
++find_library(log-lib log)
++target_link_libraries(snescore PRIVATE ${android-lib} ${log-lib})
++
++# Oboe is already built for the DS frontend; reuse it when it is available.
++if (TARGET oboe)
++    target_link_libraries(snescore PRIVATE oboe)
++endif ()
+diff --git a/app/src/main/cpp/snes/SnesAudioOutput.cpp b/app/src/main/cpp/snes/SnesAudioOutput.cpp
+new file mode 100644
+index 0000000..6053793
+--- /dev/null
++++ b/app/src/main/cpp/snes/SnesAudioOutput.cpp
+@@ -0,0 +1,134 @@
++#include "SnesAudioOutput.h"
++
++#include <algorithm>
++#include <android/log.h>
++#include <cstring>
++
++#define SNES_AUDIO_TAG "SnesAudio"
++
++namespace snes {
++
++SnesAudioOutput::SnesAudioOutput() = default;
++
++bool SnesAudioOutput::start(int sampleRate) {
++    std::lock_guard<std::mutex> lock(mutex_);
++    sampleRate_ = sampleRate > 0 ? sampleRate : 48000;
++    writeIndex_ = 0;
++    readIndex_ = 0;
++
++#if SNES_HAS_OBOE
++    if (running_) {
++        return true;
++    }
++    // The output outlives the stream (stop() closes it first), so the callback
++    // pointer must not take ownership of this object.
++    std::shared_ptr<oboe::AudioStreamDataCallback> callback(
++        static_cast<oboe::AudioStreamDataCallback*>(this),
++        [](oboe::AudioStreamDataCallback*) {});
++
++    oboe::AudioStreamBuilder builder;
++    builder.setDirection(oboe::Direction::Output)
++        ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
++        ->setSharingMode(oboe::SharingMode::Exclusive)
++        ->setFormat(oboe::AudioFormat::I16)
++        ->setChannelCount(oboe::ChannelCount::Stereo)
++        ->setSampleRate(sampleRate_)
++        ->setDataCallback(callback);
++
++    oboe::Result result = builder.openStream(stream_);
++    if (result != oboe::Result::OK) {
++        // Exclusive low latency output is not available everywhere (emulators,
++        // some Bluetooth routes). Fall back to a shared stream at the same rate.
++        oboe::AudioStreamBuilder fallback;
++        fallback.setDirection(oboe::Direction::Output)
++            ->setPerformanceMode(oboe::PerformanceMode::None)
++            ->setSharingMode(oboe::SharingMode::Shared)
++            ->setFormat(oboe::AudioFormat::I16)
++            ->setChannelCount(oboe::ChannelCount::Stereo)
++            ->setSampleRate(sampleRate_)
++            ->setDataCallback(callback);
++        result = fallback.openStream(stream_);
++    }
++    if (result != oboe::Result::OK || stream_ == nullptr) {
++        __android_log_print(ANDROID_LOG_WARN, SNES_AUDIO_TAG, "audio output unavailable: %s",
++                            oboe::convertToText(result));
++        running_ = false;
++        return false;
++    }
++
++    stream_->requestStart();
++    running_ = true;
++    __android_log_print(ANDROID_LOG_INFO, SNES_AUDIO_TAG, "audio output started at %d Hz (%d frames/burst)",
++                        sampleRate_, stream_->getFramesPerBurst());
++    return true;
++#else
++    running_ = false;
++    __android_log_print(ANDROID_LOG_WARN, SNES_AUDIO_TAG,
++                        "built without Oboe; SNES audio is disabled");
++    return false;
++#endif
++}
++
++void SnesAudioOutput::stop() {
++    std::lock_guard<std::mutex> lock(mutex_);
++#if SNES_HAS_OBOE
++    if (stream_ != nullptr) {
++        stream_->requestStop();
++        stream_->close();
++        stream_.reset();
++    }
++#endif
++    running_ = false;
++}
++
++void SnesAudioOutput::write(const int16_t* frames, size_t frameCount) {
++    if (frames == nullptr || frameCount == 0) {
++        return;
++    }
++
++    size_t write = writeIndex_.load(std::memory_order_relaxed);
++    const size_t read = readIndex_.load(std::memory_order_acquire);
++
++    // Drop the oldest frames when the consumer is behind: losing a little audio
++    // is always better than blocking the emulation thread.
++    const size_t available = kCapacityFrames - ((write + kCapacityFrames - read) % kCapacityFrames);
++    if (frameCount > available) {
++        const size_t drop = frameCount - available;
++        readIndex_.store(((read + drop) % kCapacityFrames), std::memory_order_release);
++    }
++
++    for (size_t i = 0; i < frameCount; ++i) {
++        buffer_[write * 2] = frames[i * 2];
++        buffer_[write * 2 + 1] = frames[i * 2 + 1];
++        write = (write + 1) % kCapacityFrames;
++    }
++    writeIndex_.store(write, std::memory_order_release);
++}
++
++size_t SnesAudioOutput::read(int16_t* destination, size_t frameCount) {
++    size_t read = readIndex_.load(std::memory_order_relaxed);
++    const size_t write = writeIndex_.load(std::memory_order_acquire);
++    const size_t available = (write + kCapacityFrames - read) % kCapacityFrames;
++    const size_t toRead = std::min(frameCount, available);
++
++    for (size_t i = 0; i < toRead; ++i) {
++        destination[i * 2] = buffer_[read * 2];
++        destination[i * 2 + 1] = buffer_[read * 2 + 1];
++        read = (read + 1) % kCapacityFrames;
++    }
++    readIndex_.store(read, std::memory_order_release);
++    return toRead;
++}
++
++#if SNES_HAS_OBOE
++oboe::DataCallbackResult SnesAudioOutput::onAudioReady(oboe::AudioStream* stream, void* audioData, int32_t numFrames) {
++    auto* destination = static_cast<int16_t*>(audioData);
++    const size_t copied = read(destination, static_cast<size_t>(numFrames));
++    if (copied < static_cast<size_t>(numFrames)) {
++        std::memset(destination + copied * 2, 0, (static_cast<size_t>(numFrames) - copied) * 2 * sizeof(int16_t));
++    }
++    return oboe::DataCallbackResult::Continue;
++}
++#endif
++
++} // namespace snes
+diff --git a/app/src/main/cpp/snes/SnesAudioOutput.h b/app/src/main/cpp/snes/SnesAudioOutput.h
+new file mode 100644
+index 0000000..5ef7030
+--- /dev/null
++++ b/app/src/main/cpp/snes/SnesAudioOutput.h
+@@ -0,0 +1,62 @@
++#pragma once
++
++#include <atomic>
++#include <cstdint>
++#include <memory>
++#include <mutex>
++
++#if __has_include(<oboe/Oboe.h>)
++#include <oboe/Oboe.h>
++#define SNES_HAS_OBOE 1
++#else
++#define SNES_HAS_OBOE 0
++#endif
++
++namespace snes {
++
++/**
++ * Audio sink for the SNES core.
++ *
++ * The core pushes interleaved 16 bit stereo frames at 48 kHz. They are queued
++ * here and pulled by an Oboe output stream. The queue is a single producer /
++ * single consumer ring buffer: the emulation thread writes, the audio callback
++ * reads, and no lock is taken on either side. If audio is unavailable the queue
++ * simply drains into nothing, so emulation never stalls on sound.
++ */
++class SnesAudioOutput
++#if SNES_HAS_OBOE
++    : public oboe::AudioStreamDataCallback
++#endif
++{
++public:
++    SnesAudioOutput();
++
++    bool start(int sampleRate);
++    void stop();
++    bool isRunning() const { return running_; }
++
++    void write(const int16_t* frames, size_t frameCount);
++
++#if SNES_HAS_OBOE
++    oboe::DataCallbackResult onAudioReady(oboe::AudioStream* stream, void* audioData, int32_t numFrames) override;
++#endif
++
++private:
++    static constexpr size_t kCapacityFrames = 8192;
++
++    size_t read(int16_t* destination, size_t frameCount);
++
++    int16_t buffer_[kCapacityFrames * 2] = {0};
++    std::atomic<size_t> writeIndex_{0};
++    std::atomic<size_t> readIndex_{0};
++
++    std::mutex mutex_;
++    std::atomic<bool> running_{false};
++    int sampleRate_ = 48000;
++
++#if SNES_HAS_OBOE
++    std::shared_ptr<oboe::AudioStream> stream_;
++#endif
++};
++
++} // namespace snes
+diff --git a/app/src/main/cpp/snes/SnesCoreJni.cpp b/app/src/main/cpp/snes/SnesCoreJni.cpp
+new file mode 100644
+index 0000000..5a3772d
+--- /dev/null
++++ b/app/src/main/cpp/snes/SnesCoreJni.cpp
+@@ -0,0 +1,135 @@
++#include <jni.h>
++#include <string>
++
++#include "SnesLibretroHost.h"
++
++namespace {
++
++std::string toStdString(JNIEnv* env, jstring value) {
++    if (value == nullptr) {
++        return std::string();
++    }
++    const char* chars = env->GetStringUTFChars(value, nullptr);
++    if (chars == nullptr) {
++        return std::string();
++    }
++    std::string result(chars);
++    env->ReleaseStringUTFChars(value, chars);
++    return result;
++}
++
++} // namespace
++
++extern "C" {
++
++JNIEXPORT jboolean JNICALL
++Java_me_magnum_melonds_snes_SnesEmulator_nativeCreate(JNIEnv*, jobject) {
++    return snes::Host::get().create() ? JNI_TRUE : JNI_FALSE;
++}
++
++JNIEXPORT void JNICALL
++Java_me_magnum_melonds_snes_SnesEmulator_nativeDestroy(JNIEnv*, jobject) {
++    snes::Host::get().destroy();
++}
++
++JNIEXPORT jboolean JNICALL
++Java_me_magnum_melonds_snes_SnesEmulator_nativeLoadGame(
++    JNIEnv* env, jobject, jstring romPath, jstring systemDir, jstring saveDir) {
++    const std::string path = toStdString(env, romPath);
++    const std::string system = toStdString(env, systemDir);
++    const std::string saves = toStdString(env, saveDir);
++    return snes::Host::get().loadGame(path, system, saves) ? JNI_TRUE : JNI_FALSE;
++}
++
++JNIEXPORT void JNICALL
++Java_me_magnum_melonds_snes_SnesEmulator_nativeUnload(JNIEnv*, jobject) {
++    snes::Host::get().unloadGame();
++}
++
++JNIEXPORT void JNICALL
++Java_me_magnum_melonds_snes_SnesEmulator_nativeRunFrame(JNIEnv*, jobject) {
++    snes::Host::get().runFrame();
++}
++
++JNIEXPORT void JNICALL
++Java_me_magnum_melonds_snes_SnesEmulator_nativeReset(JNIEnv*, jobject) {
++    snes::Host::get().reset();
++}
++
++JNIEXPORT jint JNICALL
++Java_me_magnum_melonds_snes_SnesEmulator_nativeFrameWidth(JNIEnv*, jobject) {
++    return snes::Host::get().frame().width;
++}
++
++JNIEXPORT jint JNICALL
++Java_me_magnum_melonds_snes_SnesEmulator_nativeFrameHeight(JNIEnv*, jobject) {
++    return snes::Host::get().frame().height;
++}
++
++JNIEXPORT jobject JNICALL
++Java_me_magnum_melonds_snes_SnesEmulator_nativeFrameBuffer(JNIEnv* env, jobject) {
++    const snes::VideoFrame& frame = snes::Host::get().frame();
++    if (frame.width <= 0 || frame.height <= 0 || frame.pixels.empty()) {
++        return nullptr;
++    }
++    const jlong size = static_cast<jlong>(frame.width) * frame.height * 4;
++    return env->NewDirectByteBuffer(const_cast<uint32_t*>(frame.pixels.data()), size);
++}
++
++JNIEXPORT jdouble JNICALL
++Java_me_magnum_melonds_snes_SnesEmulator_nativeFps(JNIEnv*, jobject) {
++    return snes::Host::get().fps();
++}
++
++JNIEXPORT jdouble JNICALL
++Java_me_magnum_melonds_snes_SnesEmulator_nativeSampleRate(JNIEnv*, jobject) {
++    return snes::Host::get().sampleRate();
++}
++
++JNIEXPORT void JNICALL
++Java_me_magnum_melonds_snes_SnesEmulator_nativeSetInput(JNIEnv*, jobject, jint port, jint mask) {
++    snes::Host::get().setInputState(port, static_cast<uint16_t>(mask));
++}
++
++JNIEXPORT void JNICALL
++Java_me_magnum_melonds_snes_SnesEmulator_nativeSetFastForward(JNIEnv*, jobject, jboolean enabled) {
++    snes::Host::get().setFastForward(enabled == JNI_TRUE);
++}
++
++JNIEXPORT void JNICALL
++Java_me_magnum_melonds_snes_SnesEmulator_nativeSetOption(JNIEnv* env, jobject, jstring key, jstring value) {
++    snes::Host::get().setOption(toStdString(env, key), toStdString(env, value));
++}
++
++JNIEXPORT jstring JNICALL
++Java_me_magnum_melonds_snes_SnesEmulator_nativeGetOption(JNIEnv* env, jobject, jstring key) {
++    const std::string value = snes::Host::get().option(toStdString(env, key));
++    return env->NewStringUTF(value.c_str());
++}
++
++JNIEXPORT jboolean JNICALL
++Java_me_magnum_melonds_snes_SnesEmulator_nativeSaveState(JNIEnv* env, jobject, jstring path) {
++    return snes::Host::get().serialize(toStdString(env, path)) ? JNI_TRUE : JNI_FALSE;
++}
++
++JNIEXPORT jboolean JNICALL
++Java_me_magnum_melonds_snes_SnesEmulator_nativeLoadState(JNIEnv* env, jobject, jstring path) {
++    return snes::Host::get().unserialize(toStdString(env, path)) ? JNI_TRUE : JNI_FALSE;
++}
++
++JNIEXPORT jint JNICALL
++Java_me_magnum_melonds_snes_SnesEmulator_nativeReadWram(JNIEnv* env, jobject, jbyteArray destination) {
++    if (destination == nullptr) {
++        return 0;
++    }
++    const jsize capacity = env->GetArrayLength(destination);
++    jbyte* bytes = env->GetByteArrayElements(destination, nullptr);
++    if (bytes == nullptr) {
++        return 0;
++    }
++    const int copied = snes::Host::get().readWram(reinterpret_cast<uint8_t*>(bytes), capacity);
++    env->ReleaseByteArrayElements(destination, bytes, 0);
++    return copied;
++}
++
++} // extern "C"
+diff --git a/app/src/main/cpp/snes/SnesLibretroHost.cpp b/app/src/main/cpp/snes/SnesLibretroHost.cpp
+new file mode 100644
+index 0000000..80ebf75
+--- /dev/null
++++ b/app/src/main/cpp/snes/SnesLibretroHost.cpp
+@@ -0,0 +1,406 @@
++#include "SnesLibretroHost.h"
++
++#include <android/log.h>
++#include <cmath>
++#include <cstdarg>
++#include <cstdio>
++#include <cstring>
++#include <fstream>
++#include <mutex>
++
++#include "SnesAudioOutput.h"
++#include "libretro.h"
++
++#define SNES_LOG_TAG "SnesCore"
++#define SNES_LOGI(...) __android_log_print(ANDROID_LOG_INFO, SNES_LOG_TAG, __VA_ARGS__)
++#define SNES_LOGW(...) __android_log_print(ANDROID_LOG_WARN, SNES_LOG_TAG, __VA_ARGS__)
++
++namespace snes {
++
++namespace {
++
++Host* g_host = nullptr;
++SnesAudioOutput g_audioOutput;
++
++void coreLog(enum retro_log_level level, const char* fmt, ...) {
++    va_list args;
++    va_start(args, fmt);
++    int priority = ANDROID_LOG_INFO;
++    if (level == RETRO_LOG_DEBUG) {
++        priority = ANDROID_LOG_DEBUG;
++    } else if (level == RETRO_LOG_WARN) {
++        priority = ANDROID_LOG_WARN;
++    } else if (level == RETRO_LOG_ERROR) {
++        priority = ANDROID_LOG_ERROR;
++    }
++    __android_log_vprint(priority, SNES_LOG_TAG, fmt, args);
++    va_end(args);
++}
++
++bool environmentCallback(unsigned cmd, void* data) {
++    return g_host != nullptr && g_host->handleEnvironment(cmd, data);
++}
++
++void videoCallback(const void* data, unsigned width, unsigned height, size_t pitch) {
++    if (g_host != nullptr) {
++        g_host->handleVideo(data, width, height, pitch);
++    }
++}
++
++void audioSampleCallback(int16_t left, int16_t right) {
++    const int16_t frame[2] = {left, right};
++    if (g_host != nullptr) {
++        g_host->handleAudioBatch(frame, 1);
++    }
++}
++
++size_t audioSampleBatchCallback(const int16_t* data, size_t frames) {
++    if (g_host != nullptr) {
++        return g_host->handleAudioBatch(data, frames);
++    }
++    return 0;
++}
++
++void inputPollCallback() {
++    // Input is pushed by the frontend through setInputState() before each frame.
++}
++
++int16_t inputStateCallback(unsigned port, unsigned device, unsigned index, unsigned id) {
++    if (g_host != nullptr) {
++        return g_host->handleInput(port, device, index, id);
++    }
++    return 0;
++}
++
++} // namespace
++
++Host& Host::get() {
++    static Host host;
++    return host;
++}
++
++void Host::applyDefaults() {
++    // Geometry and timing first: the packs describe a 224 line picture with
++    // square pixels in the wide modes, so overscan stays visible and the core
++    // does no aspect correction of its own.
++    options_["bsnes_ppu_show_overscan"] = "ON";
++    options_["bsnes_video_aspectcorrection"] = "OFF";
++
++    // Wide modes. `none` is the native 256x224 picture; every other value is a
++    // key from the layout pack (FORMAT.md, widescreen.modes[].option).
++    options_["bsnes_mode7_widescreen"] = "none";
++    options_["bsnes_mode7_wsMode"] = "all";
++    options_["bsnes_mode7_scale"] = "disable";
++
++    // Widescreen fill/edge behaviour: keep the default "auto" choices, but be
++    // explicit so a platform default elsewhere cannot change pack geometry.
++    options_["bsnes_mode7_wsbg1"] = "auto horz and vert";
++    options_["bsnes_mode7_wsbg2"] = "auto horz and vert";
++    options_["bsnes_mode7_wsbg3"] = "auto horz and vert";
++    options_["bsnes_mode7_wsbg4"] = "auto horz and vert";
++    options_["bsnes_mode7_wsobj"] = "safe";
++    options_["bsnes_mode7_wsMarker"] = "none";
++}
++
++bool Host::create() {
++    if (created_) {
++        return true;
++    }
++    g_host = this;
++    applyDefaults();
++
++    retro_set_environment(environmentCallback);
++    retro_set_video_refresh(videoCallback);
++    retro_set_audio_sample(audioSampleCallback);
++    retro_set_audio_sample_batch(audioSampleBatchCallback);
++    retro_set_input_poll(inputPollCallback);
++    retro_set_input_state(inputStateCallback);
++    retro_init();
++
++    created_ = true;
++    SNES_LOGI("bsnes-hd core created (api %u)", retro_api_version());
++    return true;
++}
++
++void Host::destroy() {
++    if (!created_) {
++        return;
++    }
++    stopAudio();
++    if (loaded_) {
++        retro_unload_game();
++        loaded_ = false;
++    }
++    retro_deinit();
++    created_ = false;
++    g_host = nullptr;
++}
++
++bool Host::loadGame(const std::string& romPath, const std::string& systemDir, const std::string& saveDir) {
++    if (!create()) {
++        return false;
++    }
++    if (loaded_) {
++        retro_unload_game();
++        loaded_ = false;
++    }
++    systemDir_ = systemDir;
++    saveDir_ = saveDir;
++
++    retro_game_info game{};
++    game.path = romPath.c_str();
++    game.data = nullptr; // the core reports need_fullpath, it opens the file itself
++    game.size = 0;
++    game.meta = nullptr;
++
++    if (!retro_load_game(&game)) {
++        SNES_LOGW("retro_load_game failed for %s", romPath.c_str());
++        return false;
++    }
++
++    retro_system_av_info av{};
++    retro_get_system_av_info(&av);
++    fps_ = av.timing.fps > 0 ? av.timing.fps : 60.09881591796875;
++    sampleRate_ = av.timing.sample_rate > 0 ? av.timing.sample_rate : 48000.0;
++
++    loaded_ = true;
++    startAudio();
++    SNES_LOGI("loaded %s at %.3f fps, %.0f Hz audio", romPath.c_str(), fps_, sampleRate_);
++    return true;
++}
++
++void Host::unloadGame() {
++    if (!loaded_) {
++        return;
++    }
++    stopAudio();
++    retro_unload_game();
++    loaded_ = false;
++    frame_.width = 0;
++    frame_.height = 0;
++}
++
++void Host::runFrame() {
++    if (!loaded_) {
++        return;
++    }
++
++    {
++        std::lock_guard<std::mutex> lock(optionsMutex_);
++        if (!pendingOptions_.empty()) {
++            for (const auto& entry : pendingOptions_) {
++                auto it = options_.find(entry.first);
++                if (it == options_.end() || it->second != entry.second) {
++                    options_[entry.first] = entry.second;
++                    optionsChanged_ = true;
++                }
++            }
++            pendingOptions_.clear();
++        }
++    }
++
++    retro_run();
++}
++
++void Host::reset() {
++    if (loaded_) {
++        retro_reset();
++    }
++}
++
++void Host::setOption(const std::string& key, const std::string& value) {
++    std::lock_guard<std::mutex> lock(optionsMutex_);
++    pendingOptions_[key] = value;
++}
++
++std::string Host::option(const std::string& key) const {
++    std::lock_guard<std::mutex> lock(optionsMutex_);
++    auto it = options_.find(key);
++    return it == options_.end() ? std::string() : it->second;
++}
++
++void Host::setInputState(int port, uint16_t mask) {
++    if (port >= 0 && port < 2) {
++        input_[port] = mask;
++    }
++}
++
++bool Host::handleEnvironment(unsigned cmd, void* data) {
++    switch (cmd) {
++        case RETRO_ENVIRONMENT_GET_VARIABLE: {
++            auto* variable = static_cast<retro_variable*>(data);
++            if (variable == nullptr || variable->key == nullptr) {
++                return false;
++            }
++            std::lock_guard<std::mutex> lock(optionsMutex_);
++            auto it = options_.find(variable->key);
++            if (it == options_.end()) {
++                variable->value = nullptr;
++                return false;
++            }
++            optionScratch_ = it->second;
++            variable->value = optionScratch_.c_str();
++            return true;
++        }
++        case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE: {
++            if (data == nullptr) {
++                return false;
++            }
++            std::lock_guard<std::mutex> lock(optionsMutex_);
++            *static_cast<bool*>(data) = optionsChanged_;
++            optionsChanged_ = false;
++            return true;
++        }
++        case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: {
++            if (data == nullptr) {
++                return false;
++            }
++            // The host converts frames to ARGB_8888, which matches XRGB8888.
++            return *static_cast<const retro_pixel_format*>(data) == RETRO_PIXEL_FORMAT_XRGB8888;
++        }
++        case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO: {
++            if (data == nullptr) {
++                return false;
++            }
++            const auto* info = static_cast<const retro_system_av_info*>(data);
++            if (info->timing.fps > 0) {
++                fps_ = info->timing.fps;
++            }
++            if (info->timing.sample_rate > 0) {
++                sampleRate_ = info->timing.sample_rate;
++            }
++            return true;
++        }
++        case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
++            if (data == nullptr) {
++                return false;
++            }
++            *static_cast<const char**>(data) = systemDir_.c_str();
++            return true;
++        case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY:
++            if (data == nullptr) {
++                return false;
++            }
++            *static_cast<const char**>(data) = saveDir_.c_str();
++            return true;
++        case RETRO_ENVIRONMENT_GET_LOG_INTERFACE: {
++            if (data == nullptr) {
++                return false;
++            }
++            static retro_log_callback callback{};
++            callback.log = coreLog;
++            *static_cast<retro_log_callback*>(data) = callback;
++            return true;
++        }
++        case RETRO_ENVIRONMENT_GET_FASTFORWARDING:
++            if (data == nullptr) {
++                return false;
++            }
++            *static_cast<bool*>(data) = fastForward_;
++            return true;
++        case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:
++        case RETRO_ENVIRONMENT_SET_CONTROLLER_INFO:
++        case RETRO_ENVIRONMENT_SET_SUBSYSTEM_INFO:
++        case RETRO_ENVIRONMENT_SET_SUPPORT_ACHIEVEMENTS:
++            return true;
++        default:
++            return false;
++    }
++}
++
++void Host::handleVideo(const void* data, unsigned width, unsigned height, size_t pitch) {
++    if (data == nullptr || width == 0 || height == 0) {
++        return;
++    }
++    const auto required = static_cast<size_t>(width) * height;
++    if (frame_.pixels.size() < required) {
++        frame_.pixels.resize(required);
++    }
++    frame_.width = static_cast<int>(width);
++    frame_.height = static_cast<int>(height);
++
++    const auto* source = static_cast<const uint8_t*>(data);
++    uint32_t* destination = frame_.pixels.data();
++    for (unsigned y = 0; y < height; ++y) {
++        const auto* row = reinterpret_cast<const uint32_t*>(source + y * pitch);
++        for (unsigned x = 0; x < width; ++x) {
++            // XRGB8888 -> ARGB8888: bytes are B, G, R, (X|A), which is what a
++            // little endian ARGB_8888 bitmap expects.
++            destination[y * width + x] = row[x] | 0xFF000000u;
++        }
++    }
++}
++
++size_t Host::handleAudioBatch(const int16_t* data, size_t frames) {
++    if (data != nullptr && frames > 0) {
++        g_audioOutput.write(data, frames);
++    }
++    return frames;
++}
++
++int16_t Host::handleInput(unsigned port, unsigned device, unsigned index, unsigned id) {
++    if (port >= 2 || device != RETRO_DEVICE_JOYPAD || index != 0 || id > 15) {
++        return 0;
++    }
++    return static_cast<int16_t>((input_[port] >> id) & 1u);
++}
++
++bool Host::serialize(const std::string& path) {
++    if (!loaded_) {
++        return false;
++    }
++    size_t size = retro_serialize_size();
++    if (size == 0) {
++        return false;
++    }
++    std::vector<uint8_t> buffer(size);
++    if (!retro_serialize(buffer.data(), size)) {
++        SNES_LOGW("retro_serialize failed");
++        return false;
++    }
++    std::ofstream stream(path, std::ios::binary | std::ios::trunc);
++    if (!stream) {
++        return false;
++    }
++    stream.write(reinterpret_cast<const char*>(buffer.data()), static_cast<std::streamsize>(size));
++    return stream.good();
++}
++
++bool Host::unserialize(const std::string& path) {
++    if (!loaded_) {
++        return false;
++    }
++    std::ifstream stream(path, std::ios::binary);
++    if (!stream) {
++        return false;
++    }
++    std::vector<uint8_t> buffer((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
++    if (buffer.empty()) {
++        return false;
++    }
++    return retro_unserialize(buffer.data(), buffer.size());
++}
++
++int Host::readWram(uint8_t* destination, int capacity) const {
++    if (!loaded_ || destination == nullptr || capacity <= 0) {
++        return 0;
++    }
++    void* wram = retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM);
++    size_t size = retro_get_memory_size(RETRO_MEMORY_SYSTEM_RAM);
++    if (wram == nullptr || size == 0) {
++        return 0;
++    }
++    const int copied = static_cast<int>(size < static_cast<size_t>(capacity) ? size : static_cast<size_t>(capacity));
++    std::memcpy(destination, wram, static_cast<size_t>(copied));
++    return copied;
++}
++
++void Host::startAudio() {
++    g_audioOutput.start(static_cast<int>(sampleRate_));
++}
++
++void Host::stopAudio() {
++    g_audioOutput.stop();
++}
++
++} // namespace snes
+diff --git a/app/src/main/cpp/snes/SnesLibretroHost.h b/app/src/main/cpp/snes/SnesLibretroHost.h
+new file mode 100644
+index 0000000..13b8cee
+--- /dev/null
++++ b/app/src/main/cpp/snes/SnesLibretroHost.h
+@@ -0,0 +1,104 @@
++#pragma once
++
++#include <cstdint>
++#include <mutex>
++#include <string>
++#include <unordered_map>
++#include <vector>
++
++namespace snes {
++
++/**
++ * A frame produced by the emulated SNES PPU.
++ *
++ * Pixels are stored as 0xAARRGGBB words, which is the byte order Android's
++ * ARGB_8888 bitmaps expect on little endian devices (B, G, R, A).
++ */
++struct VideoFrame {
++    std::vector<uint32_t> pixels;
++    int width = 0;
++    int height = 0;
++};
++
++/**
++ * Drives bsnes-hd through the libretro API.
++ *
++ * bsnes-hd's libretro target is the only part of the core that is aware of the
++ * wide picture: it widens the PPU output and reports the extra geometry through
++ * RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO. The options this host exposes are
++ * exactly the ones that target reads, so the layout packs select a mode by
++ * setting `bsnes_mode7_widescreen` (and, for Super Mario World, wsMode = all).
++ *
++ * The host is single threaded: all methods must be called from the thread that
++ * owns the emulation loop, except setOption() which only touches the option map
++ * and is copied into the core on the next frame.
++ */
++class Host {
++public:
++    static Host& get();
++
++    bool create();
++    void destroy();
++
++    bool loadGame(const std::string& romPath,
++                  const std::string& systemDir,
++                  const std::string& saveDir);
++    void unloadGame();
++    bool isLoaded() const { return loaded_; }
++
++    void runFrame();
++    void reset();
++
++    void setOption(const std::string& key, const std::string& value);
++    std::string option(const std::string& key) const;
++
++    /** Bitmask of RETRO_DEVICE_ID_JOYPAD_* bits for one of the two ports. */
++    void setInputState(int port, uint16_t mask);
++    void setFastForward(bool enabled) { fastForward_ = enabled; }
++
++    bool serialize(const std::string& path);
++    bool unserialize(const std::string& path);
++
++    /** Copies the SNES WRAM (0x7E0000 - 0x7FFFFF) into `destination`. */
++    int readWram(uint8_t* destination, int capacity) const;
++
++    const VideoFrame& frame() const { return frame_; }
++    double fps() const { return fps_; }
++    double sampleRate() const { return sampleRate_; }
++
++    // libretro callbacks, called from the bundled core.
++    bool handleEnvironment(unsigned cmd, void* data);
++    void handleVideo(const void* data, unsigned width, unsigned height, size_t pitch);
++    void handleAudioSample(int16_t left, int16_t right);
++    size_t handleAudioBatch(const int16_t* data, size_t frames);
++    int16_t handleInput(unsigned port, unsigned device, unsigned index, unsigned id);
++
++private:
++    Host() = default;
++
++    void applyDefaults();
++    void startAudio();
++    void stopAudio();
++
++    std::unordered_map<std::string, std::string> options_;
++    std::unordered_map<std::string, std::string> pendingOptions_;
++    bool optionsChanged_ = false;
++    mutable std::mutex optionsMutex_;
++
++    VideoFrame frame_;
++    std::string systemDir_;
++    std::string saveDir_;
++
++    uint16_t input_[2] = {0, 0};
++
++    bool created_ = false;
++    bool loaded_ = false;
++    bool fastForward_ = false;
++    double fps_ = 60.09881591796875;
++    double sampleRate_ = 48000.0;
++
++    // Must outlive the core: it keeps the pointer returned by GET_VARIABLE.
++    std::string optionScratch_;
++};
++
++} // namespace snes
+diff --git a/app/src/main/java/me/magnum/melonds/NativeCoreLoader.kt b/app/src/main/java/me/magnum/melonds/NativeCoreLoader.kt
+index 4b629ee..072bccc 100644
+--- a/app/src/main/java/me/magnum/melonds/NativeCoreLoader.kt
++++ b/app/src/main/java/me/magnum/melonds/NativeCoreLoader.kt
+@@ -5,6 +5,8 @@ import android.util.Log
+ object NativeCoreLoader {
+     @Volatile
+     private var loaded = false
++    @Volatile
++    private var snesLoaded = false
+ 
+     fun load() {
+         if (loaded) {
+@@ -27,5 +29,39 @@ object NativeCoreLoader {
+         }
+     }
+ 
++    /**
++     * Loads the SNES core: bsnes-hd behind a small libretro host, in its own
++     * library. DS games never load it, so a device that cannot build or load it
++     * still plays Nintendo DS games.
++     */
++    fun loadSnes(): Boolean {
++        if (snesLoaded) {
++            return true
++        }
++
++        synchronized(this) {
++            if (snesLoaded) {
++                return true
++            }
++
++            val library = "snescore"
++            return try {
++                System.loadLibrary(library)
++                snesLoaded = true
++
++                Log.w(
++                    TAG,
++                    "backend=bsnes_hd library=$library source=FetchContent",
++                )
++                true
++            } catch (error: UnsatisfiedLinkError) {
++                // A build made with -DSNES_CORE_ENABLED=0 (or a damaged install)
++                // simply has no SNES support; DS games are unaffected.
++                Log.e(TAG, "SNES core is not available in this build", error)
++                false
++            }
++        }
++    }
++
+     private const val TAG = "NativeCore"
+ }
+diff --git a/app/src/main/java/me/magnum/melonds/layoutpacks/LayoutPack.kt b/app/src/main/java/me/magnum/melonds/layoutpacks/LayoutPack.kt
+new file mode 100644
+index 0000000..d8488d8
+--- /dev/null
++++ b/app/src/main/java/me/magnum/melonds/layoutpacks/LayoutPack.kt
+@@ -0,0 +1,117 @@
++package me.magnum.melonds.layoutpacks
++
++/**
++ * A layout pack: pure data describing how one game is shown and what fills the
++ * bottom display. The format is specified in `port/emulator/layout-packs/FORMAT.md`
++ * and mirrored by `tools/validate-packs.mjs`; nothing here executes pack content.
++ */
++data class LayoutPack(
++    val formatVersion: Int,
++    val id: String,
++    val name: String,
++    val system: String,
++    val version: String,
++    val author: String,
++    val licence: String,
++    val match: Match,
++    val widescreen: Widescreen,
++    val screens: Screens,
++    val layouts: List<ScreenLayout>,
++    /** Where this pack came from. Local packs win over repository packs. */
++    val source: Source = Source.REPOSITORY,
++) {
++    enum class Source { REPOSITORY, LOCAL }
++
++    data class Match(
++        val headerTitle: String,
++        val regions: List<String>,
++        val crc32: List<String>,
++        val sha256: List<String>,
++    )
++
++    data class Widescreen(
++        val native: WidescreenMode,
++        val defaultMode: String,
++        val modes: List<WidescreenMode>,
++        /** bsnes-hd `wsMode`: `all`, `Mode 7` or `none`. */
++        val wsMode: String?,
++        val unlock: Unlock,
++    ) {
++        fun mode(id: String?): WidescreenMode? = modes.firstOrNull { it.id == id }
++
++        fun defaultOrNative(): WidescreenMode = mode(defaultMode) ?: native
++    }
++
++    data class WidescreenMode(
++        val id: String,
++        val label: String,
++        val aspect: String,
++        val width: Int,
++        val height: Int,
++        val extraColumns: Int,
++        val pixelStretch: String,
++        /** Value for the core named in [Unlock.requires] (`16:9`, `2:1`, ...). */
++        val option: String?,
++    ) {
++        val hasExtraColumns: Boolean get() = extraColumns > 0
++    }
++
++    data class Unlock(
++        val kind: String,
++        val bundled: Boolean,
++        val requires: String?,
++        val url: String?,
++        val note: String?,
++    )
++
++    data class Screens(
++        val main: ScreenSource,
++        val bottom: BottomScreen,
++    )
++
++    data class ScreenSource(
++        val source: String,
++        val native: Boolean,
++    )
++
++    data class BottomScreen(
++        val source: String,
++        val background: String,
++        val refreshHz: Int,
++        val content: List<Content>,
++    )
++
++    data class Content(
++        val id: String,
++        val label: String,
++        /** `[x, y, w, h]`, normalised to the bottom slot. */
++        val rect: List<Float>,
++        val read: ValueSource?,
++    )
++
++    data class ValueSource(
++        /** Offset into work RAM (0x7E0000 is address 0). */
++        val address: Int,
++        val length: Int,
++        val encoding: String,
++        val values: List<String>?,
++        val pad: Int,
++    )
++
++    data class ScreenLayout(
++        val id: String,
++        val label: String,
++        /** `dual` or `single`. */
++        val panels: String,
++        val slots: Map<String, Slot>,
++    ) {
++        val isSinglePanel: Boolean get() = panels == "single"
++    }
++
++    data class Slot(
++        val panel: Int,
++        val rect: List<Float>,
++    )
++
++    fun layout(id: String?): ScreenLayout? = layouts.firstOrNull { it.id == id }
++}
+diff --git a/app/src/main/java/me/magnum/melonds/layoutpacks/LayoutPackParser.kt b/app/src/main/java/me/magnum/melonds/layoutpacks/LayoutPackParser.kt
+new file mode 100644
+index 0000000..aa228c2
+--- /dev/null
++++ b/app/src/main/java/me/magnum/melonds/layoutpacks/LayoutPackParser.kt
+@@ -0,0 +1,348 @@
++package me.magnum.melonds.layoutpacks
++
++import org.json.JSONArray
++import org.json.JSONObject
++
++/**
++ * Parses and validates a layout pack.
++ *
++ * The rules here are the ones `port/emulator/layout-packs/tools/validate-packs.mjs`
++ * enforces, so a pack that passes the repository validator passes here and a
++ * pack that would make the app misbehave is rejected before it is stored.
++ */
++object LayoutPackParser {
++    const val FORMAT_VERSION = 1
++
++    val SYSTEMS = listOf("snes", "nds")
++    val SCREEN_SOURCES = listOf("game", "hudMirror", "minimap", "saveState", "none")
++    val UNLOCK_KINDS = listOf("core", "romPatch", "none")
++    val PANELS = listOf("dual", "single")
++    val ENCODINGS = listOf("uint8", "uint16le", "bcd", "digits")
++
++    /** Values this app's SNES core understands for `widescreen.modes[].option`. */
++    val WIDESCREEN_VALUES = listOf("none", "4:3", "16:10", "16:9", "2:1", "21:9")
++
++    private val ID_PATTERN = Regex("^[a-z0-9][a-z0-9-]{0,63}$")
++    private const val MAX_MODES = 12
++    private const val MAX_LAYOUTS = 12
++    private const val MAX_CONTENT = 32
++
++    class InvalidPackException(message: String) : IllegalArgumentException(message)
++
++    fun parse(expectedId: String?, json: String, source: LayoutPack.Source): LayoutPack {
++        val root = try {
++            JSONObject(json)
++        } catch (exception: Exception) {
++            fail("json", "not a JSON object")
++        }
++
++        val formatVersion = root.optInt("formatVersion", -1)
++        if (formatVersion != FORMAT_VERSION) {
++            fail("formatVersion", "unsupported version $formatVersion")
++        }
++
++        val id = root.requireString("id")
++        if (!ID_PATTERN.matches(id)) {
++            fail("id", "'$id' is not a lowercase slug")
++        }
++        if (expectedId != null && id != expectedId) {
++            fail("id", "'$id' does not match the file name '$expectedId'")
++        }
++
++        val name = root.requireString("name")
++        val system = root.requireString("system")
++        if (system !in SYSTEMS) {
++            fail("system", "unknown system '$system'")
++        }
++        val version = root.requireString("version")
++        val author = root.requireString("author")
++        val licence = root.requireString("licence")
++
++        val matchJson = root.requireObject("match")
++        val headerTitle = matchJson.requireString("headerTitle").trim()
++        val regions = matchJson.optJSONArray("regions")?.toStringList() ?: listOf("ntsc", "pal")
++        regions.forEach {
++            if (it != "ntsc" && it != "pal") {
++                fail("match.regions", "unknown region '$it'")
++            }
++        }
++        val match = LayoutPack.Match(
++            headerTitle = headerTitle,
++            regions = regions,
++            crc32 = matchJson.optJSONArray("crc32")?.toStringList().orEmpty(),
++            sha256 = matchJson.optJSONArray("sha256")?.toStringList().orEmpty(),
++        )
++
++        val widescreenJson = root.requireObject("widescreen")
++        val native = parseMode(widescreenJson.requireObject("native"), "widescreen.native")
++        if (native.extraColumns != 0) {
++            fail("widescreen.native.extraColumns", "the native mode cannot add columns")
++        }
++
++        val modesJson = widescreenJson.optJSONArray("modes") ?: fail("widescreen.modes", "required array")
++        if (modesJson.length() == 0 || modesJson.length() > MAX_MODES) {
++            fail("widescreen.modes", "must have 1 to $MAX_MODES entries")
++        }
++        val modes = (0 until modesJson.length()).map { index ->
++            parseMode(modesJson.getJSONObject(index), "widescreen.modes[$index]")
++        }
++        if (modes.map { it.id }.toSet().size != modes.size) {
++            fail("widescreen.modes", "duplicate mode ids")
++        }
++        val defaultMode = widescreenJson.requireString("defaultMode")
++        if (modes.none { it.id == defaultMode }) {
++            fail("widescreen.defaultMode", "'$defaultMode' is not one of the modes")
++        }
++        modes.forEach { mode ->
++            // A mode without extra columns may only letterbox or crop. It must
++            // never claim a widescreen aspect, which would stretch 4:3 sideways.
++            if (!mode.hasExtraColumns && mode.aspect != "4:3") {
++                fail("widescreen.modes.${mode.id}.aspect", "extraColumns 0 must be 4:3")
++            }
++            if (mode.width != native.width + mode.extraColumns) {
++                fail("widescreen.modes.${mode.id}.width", "width must equal native width + extraColumns")
++            }
++        }
++        val wsMode = widescreenJson.optString("wsMode").takeIf { it.isNotEmpty() }
++        if (wsMode != null && wsMode !in listOf("all", "Mode 7", "none")) {
++            fail("widescreen.wsMode", "must be one of all, Mode 7, none")
++        }
++
++        val unlockJson = widescreenJson.requireObject("unlock")
++        val unlockKind = unlockJson.optString("kind").ifEmpty { "none" }
++        if (unlockKind !in UNLOCK_KINDS) {
++            fail("widescreen.unlock.kind", "unknown kind '$unlockKind'")
++        }
++        val bundled = unlockJson.optBoolean("bundled", false)
++        if (bundled) {
++            fail("widescreen.unlock.bundled", "packs must never bundle ROMs or patches")
++        }
++        val unlockUrl = unlockJson.optString("url").takeIf { it.isNotEmpty() }
++        if (unlockKind == "romPatch" && unlockUrl == null) {
++            fail("widescreen.unlock.url", "a romPatch unlock needs the patch page")
++        }
++        val unlock = LayoutPack.Unlock(
++            kind = unlockKind,
++            bundled = false,
++            requires = unlockJson.optString("requires").takeIf { it.isNotEmpty() },
++            url = unlockUrl,
++            note = unlockJson.optString("note").takeIf { it.isNotEmpty() },
++        )
++
++        val screensJson = root.requireObject("screens")
++        val mainJson = screensJson.optJSONObject("main") ?: fail("screens.main", "required object")
++        val mainSource = mainJson.optString("source", "game")
++        if (mainSource !in SCREEN_SOURCES) {
++            fail("screens.main.source", "unknown source '$mainSource'")
++        }
++
++        val bottomJson = screensJson.optJSONObject("bottom") ?: fail("screens.bottom", "required object")
++        val bottomSource = bottomJson.optString("source", "none")
++        if (bottomSource !in SCREEN_SOURCES) {
++            fail("screens.bottom.source", "unknown source '$bottomSource'")
++        }
++        if (bottomSource == "game" && system == "snes") {
++            fail("screens.bottom.source", "a SNES has no second game screen")
++        }
++        val contentJson = bottomJson.optJSONArray("content")
++        if (contentJson != null && contentJson.length() > MAX_CONTENT) {
++            fail("screens.bottom.content", "at most $MAX_CONTENT entries")
++        }
++        val content = (0 until (contentJson?.length() ?: 0)).map { index ->
++            parseContent(contentJson!!.getJSONObject(index), "screens.bottom.content[$index]")
++        }
++        if (content.map { it.id }.toSet().size != content.size) {
++            fail("screens.bottom.content", "duplicate content ids")
++        }
++
++        val layoutsJson = root.optJSONArray("layouts") ?: fail("layouts", "required array")
++        if (layoutsJson.length() == 0 || layoutsJson.length() > MAX_LAYOUTS) {
++            fail("layouts", "must have 1 to $MAX_LAYOUTS entries")
++        }
++        val layouts = (0 until layoutsJson.length()).map { index ->
++            parseLayout(layoutsJson.getJSONObject(index), "layouts[$index]")
++        }
++        if (layouts.map { it.id }.toSet().size != layouts.size) {
++            fail("layouts", "duplicate layout ids")
++        }
++
++        return LayoutPack(
++            formatVersion = formatVersion,
++            id = id,
++            name = name,
++            system = system,
++            version = version,
++            author = author,
++            licence = licence,
++            match = match,
++            widescreen = LayoutPack.Widescreen(
++                native = native,
++                defaultMode = defaultMode,
++                modes = modes,
++                wsMode = wsMode,
++                unlock = unlock,
++            ),
++            screens = LayoutPack.Screens(
++                main = LayoutPack.ScreenSource(source = mainSource, native = mainJson.optBoolean("native", true)),
++                bottom = LayoutPack.BottomScreen(
++                    source = bottomSource,
++                    background = bottomJson.optString("background", "#000000"),
++                    refreshHz = bottomJson.optInt("refreshHz", 60),
++                    content = content,
++                ),
++            ),
++            layouts = layouts,
++            source = source,
++        )
++    }
++
++    private fun parseMode(json: JSONObject, field: String): LayoutPack.WidescreenMode {
++        val id = json.requireString("id")
++        val label = json.requireString("label")
++        val aspect = json.requireString("aspect")
++        val width = json.optInt("width", -1)
++        val height = json.optInt("height", -1)
++        val extraColumns = json.optInt("extraColumns", -1)
++        if (width <= 0 || height <= 0) {
++            fail("$field.width", "width and height must be positive")
++        }
++        if (extraColumns < 0) {
++            fail("$field.extraColumns", "required, 0 means no extra world")
++        }
++        val option = json.optString("option").takeIf { it.isNotEmpty() }
++        if (option != null && option !in WIDESCREEN_VALUES) {
++            fail("$field.option", "unsupported value '$option'")
++        }
++        return LayoutPack.WidescreenMode(
++            id = id,
++            label = label,
++            aspect = aspect,
++            width = width,
++            height = height,
++            extraColumns = extraColumns,
++            pixelStretch = json.optString("pixelStretch", "none"),
++            option = option,
++        )
++    }
++
++    private fun parseContent(json: JSONObject, field: String): LayoutPack.Content {
++        val id = json.requireString("id")
++        val label = json.requireString("label")
++        val rectValues = json.optJSONArray("rect")?.toFloatList() ?: fail("$field.rect", "required")
++        if (rectValues.size != 4) {
++            fail("$field.rect", "must be [x, y, w, h]")
++        }
++        rectValues.forEach { value ->
++            if (value < 0f || value > 1f) {
++                fail("$field.rect", "values must be between 0 and 1")
++            }
++        }
++        return LayoutPack.Content(
++            id = id,
++            label = label,
++            rect = rectValues,
++            read = json.optJSONObject("read")?.let { parseValueSource(it, "$field.read") },
++        )
++    }
++
++    private fun parseValueSource(json: JSONObject, field: String): LayoutPack.ValueSource {
++        val address = json.optAddress("address") ?: fail("$field.address", "required")
++        if (address < 0) {
++            fail("$field.address", "must not be negative")
++        }
++        val length = json.optInt("length", 1)
++        if (length < 1 || length > 4) {
++            fail("$field.length", "must be 1 to 4")
++        }
++        val encoding = json.optString("encoding", "uint8")
++        if (encoding !in ENCODINGS) {
++            fail("$field.encoding", "unknown encoding '$encoding'")
++        }
++        val values = json.optJSONArray("values")?.toStringList()
++        val pad = json.optInt("pad", 0)
++        if (pad < 0 || pad > 8) {
++            fail("$field.pad", "must be 0 to 8")
++        }
++        return LayoutPack.ValueSource(
++            address = address,
++            length = length,
++            encoding = encoding,
++            values = values,
++            pad = pad,
++        )
++    }
++
++    private fun parseLayout(json: JSONObject, field: String): LayoutPack.ScreenLayout {
++        val id = json.requireString("id")
++        val label = json.requireString("label")
++        val panels = json.optString("panels", "dual")
++        if (panels !in PANELS) {
++            fail("$field.panels", "must be dual or single")
++        }
++
++        val slotsJson = json.optJSONObject("slots") ?: fail("$field.slots", "required object")
++        if (!slotsJson.has("main")) {
++            fail("$field.slots.main", "required")
++        }
++        val slots = mutableMapOf<String, LayoutPack.Slot>()
++        for (name in slotsJson.keys()) {
++            if (name != "main" && name != "bottom") {
++                fail("$field.slots.$name", "unknown slot")
++            }
++            val slotJson = slotsJson.getJSONObject(name)
++            val panel = slotJson.optInt("panel", 0)
++            val rectValues = slotJson.optJSONArray("rect")?.toFloatList()
++                ?: fail("$field.slots.$name.rect", "required [x, y, w, h]")
++            if (rectValues.size != 4) {
++                fail("$field.slots.$name.rect", "must be [x, y, w, h]")
++            }
++            rectValues.forEach { value ->
++                if (value < 0f || value > 1f) {
++                    fail("$field.slots.$name.rect", "values must be between 0 and 1")
++                }
++            }
++            if (panels == "single" && panel != 0) {
++                fail("$field.slots.$name.panel", "a single panel layout cannot use panel 1")
++            }
++            slots[name] = LayoutPack.Slot(panel = panel, rect = rectValues)
++        }
++
++        return LayoutPack.ScreenLayout(id = id, label = label, panels = panels, slots = slots)
++    }
++
++    private fun fail(field: String, reason: String): Nothing = throw InvalidPackException("$field: $reason")
++
++    private fun JSONObject.requireString(name: String): String {
++        val value = optString(name, "")
++        if (value.isBlank()) {
++            fail(name, "required")
++        }
++        return value
++    }
++
++    private fun JSONObject.requireObject(name: String): JSONObject {
++        return optJSONObject(name) ?: fail(name, "required object")
++    }
++
++    private fun JSONObject.optAddress(name: String): Int? {
++        val raw = opt(name) ?: return null
++        if (raw is Number) {
++            return raw.toInt()
++        }
++        val text = raw.toString().trim()
++        return if (text.startsWith("0x", ignoreCase = true)) {
++            text.substring(2).toIntOrNull(16)
++        } else {
++            text.toIntOrNull()
++        }
++    }
++
++    private fun JSONArray.toStringList(): List<String> {
++        return (0 until length()).map { get(it).toString() }
++    }
++
++    private fun JSONArray.toFloatList(): List<Float> {
++        return (0 until length()).map { get(it).toString().toFloatOrNull() ?: Float.NaN }
++            .onEach { if (it.isNaN()) fail("rect", "values must be numbers") }
++    }
++}
+diff --git a/app/src/main/java/me/magnum/melonds/layoutpacks/LayoutPackPreferences.kt b/app/src/main/java/me/magnum/melonds/layoutpacks/LayoutPackPreferences.kt
+new file mode 100644
+index 0000000..32f68b0
+--- /dev/null
++++ b/app/src/main/java/me/magnum/melonds/layoutpacks/LayoutPackPreferences.kt
+@@ -0,0 +1,32 @@
++package me.magnum.melonds.layoutpacks
++
++import android.content.Context
++
++/** Remembers which pack, widescreen mode and screen layout the user picked. */
++class LayoutPackPreferences(context: Context) {
++    private val preferences = context.getSharedPreferences("layout_packs", Context.MODE_PRIVATE)
++
++    fun selectedPackId(): String? = preferences.getString(KEY_PACK, null)
++
++    fun selectPack(packId: String?) {
++        preferences.edit().apply {
++            if (packId == null) remove(KEY_PACK) else putString(KEY_PACK, packId)
++        }.apply()
++    }
++
++    fun selectedModeId(packId: String): String? = preferences.getString("mode:$packId", null)
++
++    fun selectMode(packId: String, modeId: String) {
++        preferences.edit().putString("mode:$packId", modeId).apply()
++    }
++
++    fun selectedLayoutId(packId: String): String? = preferences.getString("layout:$packId", null)
++
++    fun selectLayout(packId: String, layoutId: String) {
++        preferences.edit().putString("layout:$packId", layoutId).apply()
++    }
++
++    private companion object {
++        const val KEY_PACK = "selected_pack"
++    }
++}
+diff --git a/app/src/main/java/me/magnum/melonds/layoutpacks/LayoutPackRepository.kt b/app/src/main/java/me/magnum/melonds/layoutpacks/LayoutPackRepository.kt
+new file mode 100644
+index 0000000..1044b30
+--- /dev/null
++++ b/app/src/main/java/me/magnum/melonds/layoutpacks/LayoutPackRepository.kt
+@@ -0,0 +1,265 @@
++package me.magnum.melonds.layoutpacks
++
++import android.content.Context
++import android.net.Uri
++import android.provider.OpenableColumns
++import android.util.Log
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
++import org.json.JSONObject
++import java.io.ByteArrayInputStream
++import java.io.File
++import java.io.IOException
++import java.net.HttpURLConnection
++import java.net.URL
++import java.security.MessageDigest
++import java.util.zip.ZipInputStream
++
++/**
++ * Loads layout packs from the repository index and from files the user imports.
++ *
++ * Repository packs are verified against the index (`bytes` and `sha256`) before
++ * they are stored; a mismatch is dropped without being shown. Local packs are
++ * validated with the same parser, are kept in app storage, and win over a
++ * repository pack with the same id.
++ */
++class LayoutPackRepository(private val context: Context) {
++    private val repositoryDir = File(context.filesDir, REPOSITORY_DIR)
++    private val localDir = File(context.filesDir, LOCAL_DIR)
++
++    fun repositoryPacks(): List<LayoutPack> = loadDirectory(repositoryDir, LayoutPack.Source.REPOSITORY)
++
++    fun localPacks(): List<LayoutPack> = loadDirectory(localDir, LayoutPack.Source.LOCAL)
++
++    /** Local packs first, then repository packs whose id is not shadowed. */
++    fun allPacks(): List<LayoutPack> {
++        val local = localPacks()
++        val localIds = local.map { it.id }.toSet()
++        return local + repositoryPacks().filter { it.id !in localIds }
++    }
++
++    /**
++     * Finds the pack for a ROM. [preferredPackId] is the pack the user picked in
++     * the packs screen; it is only used when it actually matches the ROM.
++     */
++    fun findPackFor(region: String, headerTitle: String, preferredPackId: String? = null): LayoutPack? {
++        val packs = allPacks()
++        val normalized = normalizeTitle(headerTitle)
++
++        fun fits(pack: LayoutPack): Boolean {
++            if (region !in pack.match.regions) {
++                return false
++            }
++            return normalizeTitle(pack.match.headerTitle) == normalized
++        }
++
++        preferredPackId?.let { id ->
++            packs.firstOrNull { it.id == id && fits(it) }?.let { return it }
++        }
++        return packs.firstOrNull(::fits)
++    }
++
++    /**
++     * Downloads the repository index and its packs. Returns how many packs were
++     * installed. Throws on network or index errors; individual bad packs are
++     * skipped.
++     */
++    suspend fun refresh(): Result<Int> = withContext(Dispatchers.IO) {
++        runCatching {
++            val index = JSONObject(downloadText(INDEX_URL))
++            val entries = index.optJSONArray("packs") ?: error("index has no packs array")
++
++            repositoryDir.mkdirs()
++            val installedIds = mutableSetOf<String>()
++
++            for (indexEntry in 0 until entries.length()) {
++                val entry = entries.getJSONObject(indexEntry)
++                val id = entry.optString("id")
++                val url = entry.optString("url")
++                if (id.isEmpty() || url.isEmpty()) {
++                    continue
++                }
++
++                val bytes = try {
++                    downloadBytes(url)
++                } catch (exception: Exception) {
++                    Log.w(TAG, "layout pack $id could not be downloaded", exception)
++                    continue
++                }
++
++                val expectedBytes = entry.optLong("bytes", -1L)
++                if (expectedBytes > 0 && bytes.size.toLong() != expectedBytes) {
++                    Log.w(TAG, "layout pack $id size mismatch (${bytes.size} != $expectedBytes)")
++                    continue
++                }
++
++                val expectedSha = entry.optString("sha256").lowercase()
++                if (expectedSha.isNotEmpty() && sha256(bytes) != expectedSha) {
++                    Log.w(TAG, "layout pack $id sha256 mismatch")
++                    continue
++                }
++
++                val pack = try {
++                    LayoutPackParser.parse(id, bytes.toString(Charsets.UTF_8), LayoutPack.Source.REPOSITORY)
++                } catch (exception: Exception) {
++                    Log.w(TAG, "layout pack $id is invalid: ${exception.message}")
++                    continue
++                }
++
++                File(repositoryDir, "${pack.id}.json").writeBytes(bytes)
++                installedIds += pack.id
++            }
++
++            // Drop cached packs that are no longer published, so a removal in
++            // the repository also removes the pack from the app.
++            repositoryDir.listFiles()?.forEach { file ->
++                if (file.name.substringBeforeLast('.') !in installedIds) {
++                    file.delete()
++                }
++            }
++
++            installedIds.size
++        }
++    }
++
++    /** Imports a single `.json` pack or a `.zip` of packs chosen by the user. */
++    suspend fun import(uri: Uri): Result<List<LayoutPack>> = withContext(Dispatchers.IO) {
++        runCatching {
++            val fileName = displayName(uri) ?: "imported.json"
++            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
++                ?: throw IOException("the selected file could not be read")
++            if (bytes.size > MAX_IMPORT_BYTES) {
++                throw IOException("the selected file is larger than ${MAX_IMPORT_BYTES / 1024} KiB")
++            }
++
++            val candidates = if (fileName.endsWith(".zip", ignoreCase = true) || isZip(bytes)) {
++                readZipEntries(bytes)
++            } else {
++                listOf(fileName.substringBeforeLast('.') to bytes)
++            }
++            if (candidates.isEmpty()) {
++                throw IOException("no .json layout pack found in that file")
++            }
++
++            localDir.mkdirs()
++            val imported = candidates.map { (id, body) ->
++                val pack = LayoutPackParser.parse(id, body.toString(Charsets.UTF_8), LayoutPack.Source.LOCAL)
++                File(localDir, "${pack.id}.json").writeBytes(body)
++                pack
++            }
++            imported
++        }
++    }
++
++    fun deleteLocalPack(pack: LayoutPack): Boolean {
++        if (pack.source != LayoutPack.Source.LOCAL) {
++            return false
++        }
++        return File(localDir, "${pack.id}.json").delete()
++    }
++
++    private fun loadDirectory(directory: File, source: LayoutPack.Source): List<LayoutPack> {
++        val files = directory.listFiles { file -> file.isFile && file.name.endsWith(".json") } ?: return emptyList()
++        return files.sortedBy { it.name }.mapNotNull { file ->
++            runCatching {
++                val id = file.name.substringBeforeLast('.')
++                LayoutPackParser.parse(id, file.readText(), source)
++            }.getOrElse {
++                Log.w(TAG, "ignoring cached pack ${file.name}: ${it.message}")
++                null
++            }
++        }
++    }
++
++    private fun readZipEntries(bytes: ByteArray): List<Pair<String, ByteArray>> {
++        val entries = mutableListOf<Pair<String, ByteArray>>()
++        var totalBytes = 0L
++
++        ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
++            while (true) {
++                val entry = zip.nextEntry ?: break
++                if (entry.isDirectory || !entry.name.endsWith(".json", ignoreCase = true)) {
++                    zip.closeEntry()
++                    continue
++                }
++                val body = zip.readBytes()
++                totalBytes += body.size
++                if (totalBytes > MAX_IMPORT_BYTES) {
++                    throw IOException("the archive holds more than ${MAX_IMPORT_BYTES / 1024} KiB of packs")
++                }
++                entries += entry.name.substringAfterLast('/').substringBeforeLast('.') to body
++                zip.closeEntry()
++            }
++        }
++        return entries
++    }
++
++    private fun downloadText(url: String): String = downloadBytes(url).toString(Charsets.UTF_8)
++
++    private fun downloadBytes(url: String): ByteArray {
++        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
++            connectTimeout = TIMEOUT_MS
++            readTimeout = TIMEOUT_MS
++            instanceFollowRedirects = true
++            setRequestProperty("Accept", "application/json, */*")
++        }
++        try {
++            val status = connection.responseCode
++            if (status !in 200..299) {
++                throw IOException("HTTP $status for $url")
++            }
++            connection.inputStream.use { input ->
++                val output = java.io.ByteArrayOutputStream()
++                val buffer = ByteArray(16 * 1024)
++                var total = 0
++                while (true) {
++                    val read = input.read(buffer)
++                    if (read <= 0) {
++                        break
++                    }
++                    total += read
++                    if (total > MAX_PACK_BYTES) {
++                        throw IOException("$url is larger than ${MAX_PACK_BYTES / 1024} KiB")
++                    }
++                    output.write(buffer, 0, read)
++                }
++                return output.toByteArray()
++            }
++        } finally {
++            connection.disconnect()
++        }
++    }
++
++    private fun displayName(uri: Uri): String? {
++        return runCatching {
++            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
++                if (cursor.moveToFirst()) cursor.getString(0) else null
++            }
++        }.getOrNull()
++    }
++
++    private fun isZip(bytes: ByteArray): Boolean {
++        return bytes.size > 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()
++    }
++
++    private fun sha256(bytes: ByteArray): String {
++        return MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
++    }
++
++    private fun normalizeTitle(title: String): String {
++        return title.filter { it.isLetterOrDigit() }.uppercase()
++    }
++
++    companion object {
++        private const val TAG = "LayoutPacks"
++        private const val REPOSITORY_DIR = "layoutpacks/repository"
++        private const val LOCAL_DIR = "layoutpacks/local"
++        private const val MAX_PACK_BYTES = 512 * 1024
++        private const val MAX_IMPORT_BYTES = 2 * 1024 * 1024
++        private const val TIMEOUT_MS = 15_000
++
++        /** The index the app fetches; see port/emulator/layout-packs/index.json. */
++        const val INDEX_URL =
++            "https://raw.githubusercontent.com/drivegoescrazy-glitch/widemelon-dual-core/master/port/emulator/layout-packs/index.json"
++    }
++}
+diff --git a/app/src/main/java/me/magnum/melonds/snes/SnesBottomScreenView.kt b/app/src/main/java/me/magnum/melonds/snes/SnesBottomScreenView.kt
+new file mode 100644
+index 0000000..182decc
+--- /dev/null
++++ b/app/src/main/java/me/magnum/melonds/snes/SnesBottomScreenView.kt
+@@ -0,0 +1,100 @@
++package me.magnum.melonds.snes
++
++import android.content.Context
++import android.graphics.Canvas
++import android.graphics.Color
++import android.graphics.Paint
++import android.graphics.RectF
++import android.graphics.Typeface
++import android.view.View
++import me.magnum.melonds.layoutpacks.LayoutPack
++
++/**
++ * The SNES bottom screen.
++ *
++ * A SNES has one picture, so the second display on a dual screen handheld shows
++ * what the layout pack describes in `screens.bottom`: a background plus fields
++ * positioned by normalised rects, filled with values read from work RAM.
++ */
++class SnesBottomScreenView(context: Context) : View(context) {
++    private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++        color = Color.parseColor("#B3FFFFFF")
++        textAlign = Paint.Align.CENTER
++    }
++    private val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++        color = Color.WHITE
++        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
++        textAlign = Paint.Align.CENTER
++    }
++
++    private var content: List<LayoutPack.Content> = emptyList()
++    private var values: Map<String, String> = emptyMap()
++    private var backgroundColor = Color.BLACK
++    private var source = "none"
++
++    fun setContent(bottom: LayoutPack.BottomScreen) {
++        content = if (bottom.source == "none") emptyList() else bottom.content
++        source = bottom.source
++        backgroundColor = parseColor(bottom.background)
++        invalidate()
++    }
++
++    fun setValues(newValues: Map<String, String>) {
++        if (values == newValues) {
++            return
++        }
++        values = newValues
++        invalidate()
++    }
++
++    fun clearValues() {
++        values = emptyMap()
++        invalidate()
++    }
++
++    override fun onDraw(canvas: Canvas) {
++        super.onDraw(canvas)
++        canvas.drawColor(backgroundColor)
++
++        if (content.isEmpty() || width == 0 || height == 0) {
++            return
++        }
++
++        val bounds = RectF()
++        for (entry in content) {
++            val rect = entry.rect
++            if (rect.size < 4) {
++                continue
++            }
++            bounds.set(
++                rect[0] * width,
++                rect[1] * height,
++                (rect[0] + rect[2]) * width,
++                (rect[1] + rect[3]) * height,
++            )
++
++            labelPaint.textSize = (bounds.height() * 0.28f).coerceIn(8f, 40f)
++            valuePaint.textSize = (bounds.height() * 0.5f).coerceIn(10f, 96f)
++
++            val value = values[entry.id].orEmpty()
++            val labelBaseline = bounds.top - labelPaint.fontMetrics.top + labelPaint.textSize * 0.15f
++            val valueBaseline = bounds.centerY() - (valuePaint.fontMetrics.ascent + valuePaint.fontMetrics.descent) / 2f
++
++            canvas.drawText(entry.label, bounds.centerX(), labelBaseline, labelPaint)
++            canvas.drawText(value, bounds.centerX(), valueBaseline, valuePaint)
++        }
++    }
++
++    fun hasContent(): Boolean = content.isNotEmpty()
++
++    /** The system this bottom screen belongs to, for diagnostics in the packs screen. */
++    fun sourceName(): String = source
++
++    private fun parseColor(hex: String?): Int {
++        return try {
++            if (hex == null) Color.BLACK else Color.parseColor(hex)
++        } catch (exception: IllegalArgumentException) {
++            Color.BLACK
++        }
++    }
++}
+diff --git a/app/src/main/java/me/magnum/melonds/snes/SnesCoreOptions.kt b/app/src/main/java/me/magnum/melonds/snes/SnesCoreOptions.kt
+new file mode 100644
+index 0000000..dbb30ac
+--- /dev/null
++++ b/app/src/main/java/me/magnum/melonds/snes/SnesCoreOptions.kt
+@@ -0,0 +1,51 @@
++package me.magnum.melonds.snes
++
++import me.magnum.melonds.layoutpacks.LayoutPack
++
++/**
++ * The bsnes-hd options that decide how wide the picture is.
++ *
++ * These are the exact keys bsnes-hd's libretro target reads, so a layout pack
++ * chooses a mode by naming a value here (`widescreen.modes[].option`). The
++ * values are deliberately the pack's aspect strings: `none`, `4:3`, `16:10`,
++ * `16:9`, `2:1`, `21:9`.
++ */
++object SnesCoreOptions {
++    const val OPTION_WIDESCREEN = "bsnes_mode7_widescreen"
++    const val OPTION_WIDESCREEN_MODE = "bsnes_mode7_wsMode"
++    const val OPTION_SCALE = "bsnes_mode7_scale"
++    const val OPTION_OVERSCAN = "bsnes_ppu_show_overscan"
++    const val OPTION_ASPECT_CORRECTION = "bsnes_video_aspectcorrection"
++
++    /** Values accepted by [OPTION_WIDESCREEN], widest last. */
++    val WIDESCREEN_VALUES = listOf("none", "4:3", "16:10", "16:9", "2:1", "21:9")
++
++    /**
++     * Applies [mode] and the pack's extra-column policy.
++     *
++     * `wsMode` selects what the extra columns are allowed to extend: `all`
++     * extends every background layer (what side scrollers such as Super Mario
++     * World need), `Mode 7` only tells the core to widen Mode 7. A pack that
++     * does not say gets `all`, which is the safe choice for 2D games.
++     */
++    fun apply(pack: LayoutPack, mode: LayoutPack.WidescreenMode) {
++        val requested = mode.option
++        // A pack that names an option this core does not know is treated as
++        // native rather than crashing the game; the pack validator rejects it
++        // before it ever gets installed.
++        val widescreen = if (requested != null && WIDESCREEN_VALUES.contains(requested)) requested else "none"
++
++        // Overscan stays on: every geometry in a pack is measured with the full
++        // 224 line picture, and the extra columns are computed from it.
++        SnesEmulator.setOption(OPTION_OVERSCAN, "ON")
++        // Square pixels. The renderer applies the 8:7 pixel aspect itself for
++        // the native mode, where the pack asks for it.
++        SnesEmulator.setOption(OPTION_ASPECT_CORRECTION, "OFF")
++        SnesEmulator.setOption(OPTION_SCALE, "disable")
++
++        SnesEmulator.setOption(OPTION_WIDESCREEN, widescreen)
++        SnesEmulator.setOption(OPTION_WIDESCREEN_MODE, pack.widescreen.wsMode ?: "all")
++    }
++
++    fun hasRealWidescreen(mode: LayoutPack.WidescreenMode): Boolean = mode.extraColumns > 0
++}
+diff --git a/app/src/main/java/me/magnum/melonds/snes/SnesEmulator.kt b/app/src/main/java/me/magnum/melonds/snes/SnesEmulator.kt
+new file mode 100644
+index 0000000..d033209
+--- /dev/null
++++ b/app/src/main/java/me/magnum/melonds/snes/SnesEmulator.kt
+@@ -0,0 +1,112 @@
++package me.magnum.melonds.snes
++
++import me.magnum.melonds.NativeCoreLoader
++import java.nio.ByteBuffer
++
++/**
++ * Front door to the SNES core (`libsnescore.so`, bsnes-hd behind a libretro host).
++ *
++ * Every method here is synchronous and must be called from the thread that owns
++ * the emulation loop, except [setOption] which is queued and picked up on the
++ * next frame.
++ */
++object SnesEmulator {
++    /** Size of the SNES work RAM exposed through [readWram]. */
++    const val WRAM_SIZE = 0x20000
++
++    const val PORT_1 = 0
++    const val PORT_2 = 1
++
++    /** Bit positions match RETRO_DEVICE_ID_JOYPAD_* in the libretro API. */
++    object Button {
++        const val B = 1 shl 0
++        const val Y = 1 shl 1
++        const val SELECT = 1 shl 2
++        const val START = 1 shl 3
++        const val UP = 1 shl 4
++        const val DOWN = 1 shl 5
++        const val LEFT = 1 shl 6
++        const val RIGHT = 1 shl 7
++        const val A = 1 shl 8
++        const val X = 1 shl 9
++        const val L = 1 shl 10
++        const val R = 1 shl 11
++    }
++
++    /** True when this build contains the SNES core and it loaded. */
++    fun ensureLoaded(): Boolean = NativeCoreLoader.loadSnes()
++
++    fun create(): Boolean {
++        if (!ensureLoaded()) {
++            return false
++        }
++        return try {
++            nativeCreate()
++        } catch (error: UnsatisfiedLinkError) {
++            false
++        }
++    }
++
++    fun destroy() {
++        nativeDestroy()
++    }
++
++    /**
++     * Loads a SNES ROM from a real file path. The core opens the file itself
++     * (libretro cores report `need_fullpath`), so callers must copy content
++     * Uris into a cache file first.
++     */
++    fun loadGame(romPath: String, systemDir: String, saveDir: String): Boolean {
++        if (!ensureLoaded()) {
++            return false
++        }
++        return nativeLoadGame(romPath, systemDir, saveDir)
++    }
++
++    fun unload() = nativeUnload()
++
++    fun runFrame() = nativeRunFrame()
++
++    fun reset() = nativeReset()
++
++    val frameWidth: Int get() = nativeFrameWidth()
++    val frameHeight: Int get() = nativeFrameHeight()
++
++    /** ARGB_8888 pixels of the last frame, valid until the next frame is run. */
++    fun frameBuffer(): ByteBuffer? = nativeFrameBuffer()
++
++    val fps: Double get() = nativeFps()
++
++    fun setInput(port: Int, mask: Int) = nativeSetInput(port, mask)
++
++    fun setFastForward(enabled: Boolean) = nativeSetFastForward(enabled)
++
++    fun setOption(key: String, value: String) = nativeSetOption(key, value)
++
++    fun getOption(key: String): String = nativeGetOption(key)
++
++    fun saveState(path: String): Boolean = nativeSaveState(path)
++
++    fun loadState(path: String): Boolean = nativeLoadState(path)
++
++    /** Copies the SNES work RAM into [destination]. Returns the copied size. */
++    fun readWram(destination: ByteArray): Int = nativeReadWram(destination)
++
++    private external fun nativeCreate(): Boolean
++    private external fun nativeDestroy()
++    private external fun nativeLoadGame(romPath: String, systemDir: String, saveDir: String): Boolean
++    private external fun nativeUnload()
++    private external fun nativeRunFrame()
++    private external fun nativeReset()
++    private external fun nativeFrameWidth(): Int
++    private external fun nativeFrameHeight(): Int
++    private external fun nativeFrameBuffer(): ByteBuffer?
++    private external fun nativeFps(): Double
++    private external fun nativeSetInput(port: Int, mask: Int)
++    private external fun nativeSetFastForward(enabled: Boolean)
++    private external fun nativeSetOption(key: String, value: String)
++    private external fun nativeGetOption(key: String): String
++    private external fun nativeSaveState(path: String): Boolean
++    private external fun nativeLoadState(path: String): Boolean
++    private external fun nativeReadWram(destination: ByteArray): Int
++}
+diff --git a/app/src/main/java/me/magnum/melonds/snes/SnesHudReader.kt b/app/src/main/java/me/magnum/melonds/snes/SnesHudReader.kt
+new file mode 100644
+index 0000000..bea97ac
+--- /dev/null
++++ b/app/src/main/java/me/magnum/melonds/snes/SnesHudReader.kt
+@@ -0,0 +1,72 @@
++package me.magnum.melonds.snes
++
++import me.magnum.melonds.layoutpacks.LayoutPack
++
++/**
++ * Reads the live HUD values a layout pack asks for out of SNES work RAM.
++ *
++ * The pack says where (FORMAT.md, `screens.bottom.content[].read`) and how to
++ * decode each value, so no game address lives in this class. A value the pack
++ * cannot read decodes to an empty string and is drawn as a blank field, never
++ * as a guess.
++ */
++class SnesHudReader {
++    private val wram = ByteArray(SnesEmulator.WRAM_SIZE)
++    private var wramSize = 0
++
++    /** Takes a snapshot of work RAM. Cheap enough to do once per rendered frame. */
++    fun refresh(): Boolean {
++        wramSize = SnesEmulator.readWram(wram)
++        return wramSize > 0
++    }
++
++    fun read(source: LayoutPack.ValueSource): String {
++        if (wramSize <= 0 || source.address < 0) {
++            return ""
++        }
++        val length = source.length.coerceAtLeast(1)
++        if (source.address + length > wramSize) {
++            return ""
++        }
++
++        val bytes = ByteArray(length) { index -> wram[source.address + index] }
++        val raw = when (source.encoding) {
++            ENCODING_UINT8 -> bytes[0].toInt() and 0xFF
++            ENCODING_UINT16LE -> (bytes[0].toInt() and 0xFF) or ((bytes.getOrElse(1) { 0 }.toInt() and 0xFF) shl 8)
++            ENCODING_BCD -> {
++                val value = bytes[0].toInt() and 0xFF
++                ((value shr 4) and 0x0F) * 10 + (value and 0x0F)
++            }
++            ENCODING_DIGITS -> return decodeDigits(bytes)
++            else -> return ""
++        }
++
++        source.values?.let { values ->
++            return values.getOrNull(raw) ?: ""
++        }
++        return raw.toString().padStart(source.pad, '0')
++    }
++
++    private fun decodeDigits(bytes: ByteArray): String {
++        // Each byte is one decimal digit, most significant first: this is how
++        // Super Mario World stores its countdown and coin counters.
++        val builder = StringBuilder(bytes.size)
++        for (byte in bytes) {
++            val digit = byte.toInt() and 0xFF
++            if (digit > 9) {
++                return ""
++            }
++            builder.append(digit)
++        }
++        return builder.toString()
++    }
++
++    companion object {
++        const val ENCODING_UINT8 = "uint8"
++        const val ENCODING_UINT16LE = "uint16le"
++        const val ENCODING_BCD = "bcd"
++        const val ENCODING_DIGITS = "digits"
++
++        val ENCODINGS = listOf(ENCODING_UINT8, ENCODING_UINT16LE, ENCODING_BCD, ENCODING_DIGITS)
++    }
++}
+diff --git a/app/src/main/java/me/magnum/melonds/snes/SnesRomInfo.kt b/app/src/main/java/me/magnum/melonds/snes/SnesRomInfo.kt
+new file mode 100644
+index 0000000..766eb78
+--- /dev/null
++++ b/app/src/main/java/me/magnum/melonds/snes/SnesRomInfo.kt
+@@ -0,0 +1,77 @@
++package me.magnum.melonds.snes
++
++/**
++ * The parts of a SNES cartridge header the app needs: the internal title (used
++ * to match a layout pack, see FORMAT.md `match.headerTitle`) and the region.
++ *
++ * No hash is computed here. A pack may carry `sha256`/`crc32` requirements, but
++ * the title is what identifies the game in the pack list, so an unpatched and a
++ * wide-snes patched ROM of the same game match the same pack.
++ */
++data class SnesRomInfo(
++    val headerTitle: String,
++    val region: String,
++    val mapping: String,
++) {
++    companion object {
++        private const val LOW_ROM_HEADER = 0x7FC0
++        private const val HIGH_ROM_HEADER = 0xFFC0
++        private const val TITLE_LENGTH = 21
++        private const val REGION_OFFSET = 0x19
++
++        /** The ROM extensions the core accepts, as reported by its libretro target. */
++        val SUPPORTED_EXTENSIONS = listOf("sfc", "smc", "swc", "fig", "bs")
++
++        fun isSnesRomFileName(fileName: String): Boolean {
++            val extension = fileName.substringAfterLast('.', "").lowercase()
++            return SUPPORTED_EXTENSIONS.contains(extension)
++        }
++
++        fun read(bytes: ByteArray): SnesRomInfo? {
++            val candidates = listOf(
++                LOW_ROM_HEADER to "lorom",
++                HIGH_ROM_HEADER to "hirom",
++            ).mapNotNull { (offset, mapping) -> readAt(bytes, offset, mapping) }
++
++            return candidates.maxByOrNull { it.score }?.let {
++                SnesRomInfo(headerTitle = it.title, region = it.region, mapping = it.mapping)
++            }
++        }
++
++        private data class Candidate(
++            val title: String,
++            val region: String,
++            val mapping: String,
++            val score: Int,
++        )
++
++        private fun readAt(bytes: ByteArray, offset: Int, mapping: String): Candidate? {
++            if (bytes.size < offset + 0x20) {
++                return null
++            }
++            val title = buildString {
++                for (index in 0 until TITLE_LENGTH) {
++                    val value = bytes[offset + index].toInt() and 0xFF
++                    if (value == 0) {
++                        break
++                    }
++                    append(value.toChar())
++                }
++            }.trim()
++
++            if (title.isEmpty()) {
++                return null
++            }
++
++            // A plausible header is mostly printable. This is only used to pick
++            // between the LoROM and HiROM offsets; a wrong pick still yields a
++            // title that simply will not match any pack.
++            val printable = title.count { it in ' '..'~' }
++            val score = printable * 100 / title.length
++
++            val regionByte = bytes[offset + REGION_OFFSET].toInt() and 0xFF
++            val region = if (regionByte in 2..12) "pal" else "ntsc"
++            return Candidate(title = title, region = region, mapping = mapping, score = score)
++        }
++    }
++}
+diff --git a/app/src/main/java/me/magnum/melonds/snes/SnesScreenLayout.kt b/app/src/main/java/me/magnum/melonds/snes/SnesScreenLayout.kt
+new file mode 100644
+index 0000000..4b40476
+--- /dev/null
++++ b/app/src/main/java/me/magnum/melonds/snes/SnesScreenLayout.kt
+@@ -0,0 +1,47 @@
++package me.magnum.melonds.snes
++
++import android.graphics.RectF
++import me.magnum.melonds.layoutpacks.LayoutPack
++
++/**
++ * Turns a pack's panel-relative slot rects into window-relative rects.
++ *
++ * A pack places screens on panels (`panel 0` primary, `panel 1` secondary).
++ * When the device exposes one panel, as most phones do, the window is split
++ * into a main area and a strip for the bottom screen and each panel's rects are
++ * mapped into its area. Nothing is ever stretched over the game: a pack that
++ * only defines a main slot leaves the rest black.
++ */
++object SnesScreenLayout {
++    const val MAIN_SHARE_WITH_BOTTOM = 0.7f
++
++    data class Placement(val main: RectF, val bottom: RectF?)
++
++    fun compute(layout: LayoutPack.ScreenLayout?, showBottom: Boolean): Placement {
++        val mainShare = if (showBottom) MAIN_SHARE_WITH_BOTTOM else 1f
++        val mainSlot = layout?.slots?.get("main")?.rect ?: FULL
++        val main = mapInto(mainSlot, 0f, mainShare)
++
++        if (!showBottom || layout?.panels == "single") {
++            return Placement(main, null)
++        }
++
++        val bottomSlot = layout?.slots?.get("bottom")?.rect ?: FULL
++        return Placement(main, mapInto(bottomSlot, mainShare, 1f))
++    }
++
++    private fun mapInto(rect: List<Float>, top: Float, bottom: Float): RectF {
++        if (rect.size < 4) {
++            return RectF(0f, top, 1f, bottom)
++        }
++        val height = bottom - top
++        return RectF(
++            rect[0].coerceIn(0f, 1f),
++            top + rect[1].coerceIn(0f, 1f) * height,
++            (rect[0] + rect[2]).coerceIn(0f, 1f),
++            top + (rect[1] + rect[3]).coerceIn(0f, 1f) * height,
++        )
++    }
++
++    private val FULL = listOf(0f, 0f, 1f, 1f)
++}
+diff --git a/app/src/main/java/me/magnum/melonds/snes/SnesSession.kt b/app/src/main/java/me/magnum/melonds/snes/SnesSession.kt
+new file mode 100644
+index 0000000..589b422
+--- /dev/null
++++ b/app/src/main/java/me/magnum/melonds/snes/SnesSession.kt
+@@ -0,0 +1,157 @@
++package me.magnum.melonds.snes
++
++import android.graphics.Bitmap
++import me.magnum.melonds.layoutpacks.LayoutPack
++import java.io.File
++import java.util.concurrent.locks.LockSupport
++
++/**
++ * Owns the SNES emulation thread: one core frame per iteration, paced to the
++ * core's own refresh rate, with the finished picture handed to [onFrame].
++ *
++ * The DS path has its own thread inside the melonDS core, so this class is
++ * deliberately separate and does not touch [me.magnum.melonds.MelonEmulator].
++ */
++class SnesSession {
++    @Volatile private var running = false
++    @Volatile var isPaused = false
++    @Volatile var isFastForward = false
++
++    /** Latest decoded values for the pack's bottom screen, keyed by content id. */
++    @Volatile var hudValues: Map<String, String> = emptyMap()
++        private set
++
++    var onFrame: ((Bitmap) -> Unit)? = null
++
++    private var thread: Thread? = null
++    private var bitmap: Bitmap? = null
++    private var frameNanos = 16_639_000L
++    private var hudReader = SnesHudReader()
++    private var hudSources: List<LayoutPack.Content> = emptyList()
++    private var hudTick = 0
++
++    val isRunning: Boolean get() = running
++
++    fun setBottomScreenContent(content: List<LayoutPack.Content>) {
++        hudSources = content
++        hudReader = SnesHudReader()
++        hudValues = emptyMap()
++    }
++
++    fun start(romFile: File, systemDir: File, saveDir: File): Boolean {
++        if (running) {
++            return false
++        }
++        systemDir.mkdirs()
++        saveDir.mkdirs()
++
++        if (!SnesEmulator.create()) {
++            return false
++        }
++        SnesEmulator.setInput(SnesEmulator.PORT_1, 0)
++        SnesEmulator.setInput(SnesEmulator.PORT_2, 0)
++
++        if (!SnesEmulator.loadGame(romFile.absolutePath, systemDir.absolutePath, saveDir.absolutePath)) {
++            SnesEmulator.destroy()
++            return false
++        }
++
++        frameNanos = (1_000_000_000.0 / SnesEmulator.fps.coerceAtLeast(1.0)).toLong()
++        running = true
++        thread = Thread(::loop, "SnesEmulation").apply { start() }
++        return true
++    }
++
++    fun stop() {
++        if (!running) {
++            return
++        }
++        running = false
++        thread?.join(1_500)
++        thread = null
++
++        SnesEmulator.unload()
++        SnesEmulator.destroy()
++
++        bitmap?.recycle()
++        bitmap = null
++        hudValues = emptyMap()
++    }
++
++    fun reset() {
++        if (running) {
++            SnesEmulator.reset()
++        }
++    }
++
++    fun saveState(file: File): Boolean {
++        file.parentFile?.mkdirs()
++        return SnesEmulator.saveState(file.absolutePath)
++    }
++
++    fun loadState(file: File): Boolean = SnesEmulator.loadState(file.absolutePath)
++
++    fun setButton(port: Int, mask: Int) = SnesEmulator.setInput(port, mask)
++
++    private fun loop() {
++        var nextFrame = System.nanoTime()
++        while (running) {
++            if (isPaused) {
++                LockSupport.parkNanos(16_000_000L)
++                nextFrame = System.nanoTime()
++                continue
++            }
++
++            SnesEmulator.runFrame()
++            publishFrame()
++
++            if (isFastForward) {
++                nextFrame = System.nanoTime()
++                continue
++            }
++
++            nextFrame += frameNanos
++            val sleep = nextFrame - System.nanoTime()
++            if (sleep > 0) {
++                LockSupport.parkNanos(sleep)
++            } else if (sleep < -frameNanos * 4) {
++                // Far behind (a stall, a slow first frame): drop the backlog
++                // instead of running frames as fast as possible afterwards.
++                nextFrame = System.nanoTime()
++            }
++        }
++    }
++
++    private fun publishFrame() {
++        val width = SnesEmulator.frameWidth
++        val height = SnesEmulator.frameHeight
++        if (width <= 0 || height <= 0) {
++            return
++        }
++        val buffer = SnesEmulator.frameBuffer() ?: return
++
++        var current = bitmap
++        if (current == null || current.width != width || current.height != height) {
++            current?.recycle()
++            current = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
++            bitmap = current
++        }
++
++        buffer.rewind()
++        current.copyPixelsFromBuffer(buffer)
++        onFrame?.invoke(current)
++
++        if (hudSources.isNotEmpty() && hudTick++ % 10 == 0) {
++            hudValues = readHud()
++        }
++    }
++
++    private fun readHud(): Map<String, String> {
++        if (!hudReader.refresh()) {
++            return emptyMap()
++        }
++        return hudSources.associate { content ->
++            content.id to (content.read?.let(hudReader::read) ?: "")
++        }
++    }
++}
+diff --git a/app/src/main/java/me/magnum/melonds/snes/SnesSurfaceView.kt b/app/src/main/java/me/magnum/melonds/snes/SnesSurfaceView.kt
+new file mode 100644
+index 0000000..40dc468
+--- /dev/null
++++ b/app/src/main/java/me/magnum/melonds/snes/SnesSurfaceView.kt
+@@ -0,0 +1,117 @@
++package me.magnum.melonds.snes
++
++import android.content.Context
++import android.graphics.Bitmap
++import android.graphics.Canvas
++import android.graphics.Color
++import android.graphics.Paint
++import android.graphics.Rect
++import android.os.Build
++import android.view.SurfaceHolder
++import android.view.SurfaceView
++
++/**
++ * Draws the SNES picture, letterboxed or pillarboxed to the view's own bounds.
++ *
++ * The emulation thread calls [submitFrame]; frames are dropped if the surface is
++ * not ready or the previous one is still being drawn, which keeps the core from
++ * ever waiting on the compositor.
++ */
++class SnesSurfaceView(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
++    private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
++    private val destination = Rect()
++    private val lock = Any()
++
++    private var frame: Bitmap? = null
++    private var pixelAspect = 1f
++    private var surfaceReady = false
++
++    init {
++        holder.addCallback(this)
++        holder.setFormat(android.graphics.PixelFormat.RGBA_8888)
++        setBackgroundColor(Color.BLACK)
++    }
++
++    /**
++     * @param pixelAspect width of one source pixel in units of its height. The
++     * packs ask for 8:7 on the native 256x224 mode and square pixels otherwise.
++     */
++    fun submitFrame(bitmap: Bitmap, pixelAspect: Float = 1f) {
++        synchronized(lock) {
++            frame = bitmap
++            this.pixelAspect = pixelAspect
++        }
++        draw()
++    }
++
++    fun setFillBackground(enable: Boolean) {
++        setBackgroundColor(if (enable) Color.BLACK else Color.TRANSPARENT)
++    }
++
++    private fun draw() {
++        val bitmap: Bitmap
++        val aspect: Float
++        synchronized(lock) {
++            bitmap = frame ?: return
++            aspect = pixelAspect
++        }
++        if (!surfaceReady) {
++            return
++        }
++
++        val canvas: Canvas = try {
++            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
++                holder.lockHardwareCanvas()
++            } else {
++                holder.lockCanvas()
++            }
++        } catch (exception: Exception) {
++            return
++        } ?: return
++
++        try {
++            canvas.drawColor(Color.BLACK)
++            computeDestination(bitmap, aspect)
++            canvas.drawBitmap(bitmap, null, destination, paint)
++        } finally {
++            try {
++                holder.unlockCanvasAndPost(canvas)
++            } catch (ignored: Exception) {
++                // Surface went away between lock and post.
++            }
++        }
++    }
++
++    private fun computeDestination(bitmap: Bitmap, aspect: Float) {
++        val viewWidth = width
++        val viewHeight = height
++        if (viewWidth <= 0 || viewHeight <= 0) {
++            destination.set(0, 0, 0, 0)
++            return
++        }
++
++        val contentAspect = bitmap.width * aspect / bitmap.height
++        val viewAspect = viewWidth.toFloat() / viewHeight
++        if (contentAspect > viewAspect) {
++            val height = (viewWidth / contentAspect).toInt()
++            val top = (viewHeight - height) / 2
++            destination.set(0, top, viewWidth, top + height)
++        } else {
++            val width = (viewHeight * contentAspect).toInt()
++            val left = (viewWidth - width) / 2
++            destination.set(left, 0, left + width, viewHeight)
++        }
++    }
++
++    override fun surfaceCreated(holder: SurfaceHolder) {
++        surfaceReady = true
++    }
++
++    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
++        surfaceReady = true
++    }
++
++    override fun surfaceDestroyed(holder: SurfaceHolder) {
++        surfaceReady = false
++    }
++}
+diff --git a/app/src/main/java/me/magnum/melonds/ui/layoutpacks/LayoutPacksActivity.kt b/app/src/main/java/me/magnum/melonds/ui/layoutpacks/LayoutPacksActivity.kt
+new file mode 100644
+index 0000000..e2793bf
+--- /dev/null
++++ b/app/src/main/java/me/magnum/melonds/ui/layoutpacks/LayoutPacksActivity.kt
+@@ -0,0 +1,219 @@
++package me.magnum.melonds.ui.layoutpacks
++
++import android.net.Uri
++import android.os.Bundle
++import android.view.Gravity
++import android.view.ViewGroup
++import android.widget.Button
++import android.widget.LinearLayout
++import android.widget.ScrollView
++import android.widget.TextView
++import android.widget.Toast
++import androidx.activity.ComponentActivity
++import androidx.activity.result.contract.ActivityResultContracts
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.cancel
++import kotlinx.coroutines.launch
++import me.magnum.melonds.R
++import me.magnum.melonds.layoutpacks.LayoutPack
++import me.magnum.melonds.layoutpacks.LayoutPackPreferences
++import me.magnum.melonds.layoutpacks.LayoutPackRepository
++
++/**
++ * Browses and imports layout packs.
++ *
++ * Repository packs come from the index this repository publishes; local packs
++ * are files the user picks and are never overwritten by an update.
++ */
++class LayoutPacksActivity : ComponentActivity() {
++    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
++    private val repository by lazy { LayoutPackRepository(applicationContext) }
++    private val preferences by lazy { LayoutPackPreferences(applicationContext) }
++
++    private lateinit var packList: LinearLayout
++    private lateinit var statusView: TextView
++    private var busy = false
++
++    private val openPack = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
++        if (uri != null) {
++            importPack(uri)
++        }
++    }
++
++    override fun onCreate(savedInstanceState: Bundle?) {
++        super.onCreate(savedInstanceState)
++
++        val root = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(32, 32, 32, 32)
++        }
++
++        root.addView(TextView(this).apply {
++            text = getString(R.string.snes_packs_title)
++            textSize = 22f
++        })
++
++        val actions = LinearLayout(this).apply {
++            orientation = LinearLayout.HORIZONTAL
++        }
++        actions.addView(Button(this).apply {
++            text = getString(R.string.snes_packs_refresh)
++            setOnClickListener { refresh() }
++        })
++        actions.addView(Button(this).apply {
++            text = getString(R.string.snes_packs_import)
++            setOnClickListener { openPack.launch(arrayOf("*/*")) }
++        })
++        root.addView(actions)
++
++        statusView = TextView(this).apply {
++            text = getString(R.string.snes_packs_status_idle)
++            setPadding(0, 16, 0, 16)
++        }
++        root.addView(statusView)
++
++        packList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
++        root.addView(ScrollView(this).apply { addView(packList) })
++
++        setContentView(root)
++        renderPacks()
++    }
++
++    private fun refresh() {
++        if (busy) {
++            return
++        }
++        busy = true
++        statusView.text = getString(R.string.snes_packs_status_refreshing)
++        scope.launch {
++            val result = repository.refresh()
++            busy = false
++            statusView.text = result.fold(
++                onSuccess = { count -> getString(R.string.snes_packs_status_installed, count) },
++                onFailure = { error -> getString(R.string.snes_packs_status_failed, error.message.orEmpty()) },
++            )
++            renderPacks()
++        }
++    }
++
++    private fun importPack(uri: Uri) {
++        if (busy) {
++            return
++        }
++        busy = true
++        statusView.text = getString(R.string.snes_packs_status_importing)
++        scope.launch {
++            val result = repository.import(uri)
++            busy = false
++            statusView.text = result.fold(
++                onSuccess = { packs -> getString(R.string.snes_packs_status_imported, packs.joinToString { it.name }) },
++                onFailure = { error -> getString(R.string.snes_packs_status_failed, error.message.orEmpty()) },
++            )
++            renderPacks()
++        }
++    }
++
++    private fun renderPacks() {
++        packList.removeAllViews()
++        val selectedPackId = preferences.selectedPackId()
++
++        packList.addView(packRow(
++            title = getString(R.string.snes_packs_automatic),
++            subtitle = getString(R.string.snes_packs_automatic_detail),
++            checked = selectedPackId == null,
++            onClick = {
++                preferences.selectPack(null)
++                renderPacks()
++            },
++        ))
++
++        val packs = repository.allPacks()
++        if (packs.isEmpty()) {
++            packList.addView(TextView(this).apply {
++                text = getString(R.string.snes_packs_status_none)
++                setPadding(0, 16, 0, 16)
++            })
++            return
++        }
++
++        packs.forEach { pack ->
++            packList.addView(packRow(
++                title = pack.name,
++                subtitle = describe(pack),
++                checked = pack.id == selectedPackId,
++                onClick = {
++                    preferences.selectPack(pack.id)
++                    renderPacks()
++                },
++                onLongClick = if (pack.source == LayoutPack.Source.LOCAL) {
++                    {
++                        val deleted = repository.deleteLocalPack(pack)
++                        if (!deleted) {
++                            Toast.makeText(this, R.string.snes_packs_delete_failed, Toast.LENGTH_SHORT).show()
++                        }
++                        if (preferences.selectedPackId() == pack.id) {
++                            preferences.selectPack(null)
++                        }
++                        renderPacks()
++                    }
++                } else {
++                    null
++                },
++            ))
++        }
++    }
++
++    private fun packRow(
++        title: String,
++        subtitle: String,
++        checked: Boolean,
++        onClick: () -> Unit,
++        onLongClick: (() -> Unit)? = null,
++    ): LinearLayout {
++        return LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(0, 20, 0, 20)
++            isClickable = true
++            isFocusable = true
++            if (onLongClick != null) {
++                setOnLongClickListener {
++                    onLongClick()
++                    true
++                }
++            }
++            setOnClickListener { onClick() }
++
++            addView(TextView(context).apply {
++                text = if (checked) "✓ $title" else title
++                textSize = 17f
++            })
++            addView(TextView(context).apply {
++                text = subtitle
++                textSize = 13f
++                gravity = Gravity.START
++            })
++        }
++    }
++
++    private fun describe(pack: LayoutPack): String {
++        val source = if (pack.source == LayoutPack.Source.LOCAL) {
++            getString(R.string.snes_packs_source_local)
++        } else {
++            getString(R.string.snes_packs_source_repository)
++        }
++        val unlock = when (pack.widescreen.unlock.kind) {
++            "core" -> getString(R.string.snes_packs_unlock_core)
++            "romPatch" -> getString(R.string.snes_packs_unlock_patch)
++            else -> getString(R.string.snes_packs_unlock_none)
++        }
++        return "$source · ${pack.system.uppercase()} · v${pack.version} · " +
++            "${pack.widescreen.modes.size} ${getString(R.string.snes_packs_modes)} · $unlock"
++    }
++
++    override fun onDestroy() {
++        super.onDestroy()
++        scope.cancel()
++    }
++}
+diff --git a/app/src/main/java/me/magnum/melonds/ui/romlist/RomListActivity.kt b/app/src/main/java/me/magnum/melonds/ui/romlist/RomListActivity.kt
+index 868b001..00747f1 100644
+--- a/app/src/main/java/me/magnum/melonds/ui/romlist/RomListActivity.kt
++++ b/app/src/main/java/me/magnum/melonds/ui/romlist/RomListActivity.kt
+@@ -47,6 +47,7 @@ import me.magnum.melonds.ui.common.rom.EmulatorLaunchValidatorDelegate
+ import me.magnum.melonds.ui.dsiwaremanager.DSiWareManagerActivity
+ import me.magnum.melonds.ui.emulator.EmulatorActivity
+ import me.magnum.melonds.ui.settings.SettingsActivity
++import me.magnum.melonds.ui.snes.SnesEmulatorActivity
+ import me.magnum.melonds.ui.welcome.WelcomeActivity
+ import javax.inject.Inject
+ 
+@@ -350,6 +351,11 @@ class RomListActivity : AppCompatActivity() {
+                 viewModel.refreshRoms()
+                 return true
+             }
++            R.id.action_snes_games -> {
++                val intent = Intent(this, SnesEmulatorActivity::class.java)
++                startActivity(intent)
++                return true
++            }
+             R.id.action_settings -> {
+                 val intent = Intent(this, SettingsActivity::class.java)
+                 startActivity(intent)
+diff --git a/app/src/main/java/me/magnum/melonds/ui/snes/SnesEmulatorActivity.kt b/app/src/main/java/me/magnum/melonds/ui/snes/SnesEmulatorActivity.kt
+new file mode 100644
+index 0000000..52d7a01
+--- /dev/null
++++ b/app/src/main/java/me/magnum/melonds/ui/snes/SnesEmulatorActivity.kt
+@@ -0,0 +1,372 @@
++package me.magnum.melonds.ui.snes
++
++import android.content.Context
++import android.content.Intent
++import android.graphics.Color
++import android.net.Uri
++import android.os.Bundle
++import android.os.Handler
++import android.os.Looper
++import android.provider.OpenableColumns
++import android.util.TypedValue
++import android.view.Gravity
++import android.view.KeyEvent
++import android.view.View
++import android.view.ViewGroup
++import android.widget.FrameLayout
++import android.widget.PopupMenu
++import android.widget.TextView
++import android.widget.Toast
++import androidx.activity.ComponentActivity
++import androidx.activity.result.contract.ActivityResultContracts
++import me.magnum.melonds.R
++import me.magnum.melonds.layoutpacks.LayoutPack
++import me.magnum.melonds.layoutpacks.LayoutPackPreferences
++import me.magnum.melonds.layoutpacks.LayoutPackRepository
++import me.magnum.melonds.snes.SnesBottomScreenView
++import me.magnum.melonds.snes.SnesCoreOptions
++import me.magnum.melonds.snes.SnesRomInfo
++import me.magnum.melonds.snes.SnesScreenLayout
++import me.magnum.melonds.snes.SnesSession
++import me.magnum.melonds.snes.SnesSurfaceView
++import me.magnum.melonds.ui.layoutpacks.LayoutPacksActivity
++import java.io.File
++
++/**
++ * The SNES screen: the DS path's [me.magnum.melonds.ui.emulator.EmulatorActivity]
++ * is built around two DS screens and a melonDS session, so SNES games run here
++ * instead, against [SnesSession], with the pack's widescreen modes and bottom
++ * screen applied.
++ */
++class SnesEmulatorActivity : ComponentActivity() {
++    private lateinit var root: FrameLayout
++    private lateinit var mainView: SnesSurfaceView
++    private lateinit var bottomView: SnesBottomScreenView
++    private lateinit var menuButton: TextView
++
++    private val session = SnesSession()
++    private val repository by lazy { LayoutPackRepository(applicationContext) }
++    private val preferences by lazy { LayoutPackPreferences(applicationContext) }
++
++    private var currentPack: LayoutPack? = null
++    private var currentMode: LayoutPack.WidescreenMode? = null
++    private var currentLayout: LayoutPack.ScreenLayout? = null
++    private var showBottom = false
++    private var inputMask = 0
++    private var romBaseName = "snes"
++    private var started = false
++    private var placingViews = false
++
++    private val systemDir by lazy { File(filesDir, "snes/system") }
++    private val saveDir by lazy { File(filesDir, "snes/saves") }
++    private val stateDir by lazy { File(filesDir, "snes/states") }
++
++    private val hudHandler = Handler(Looper.getMainLooper())
++    private val hudTick = object : Runnable {
++        override fun run() {
++            if (showBottom && session.isRunning) {
++                bottomView.setValues(session.hudValues)
++            }
++            hudHandler.postDelayed(this, 200)
++        }
++    }
++
++    private val openRom = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
++        if (uri == null) {
++            finish()
++        } else {
++            startGame(uri)
++        }
++    }
++
++    override fun onCreate(savedInstanceState: Bundle?) {
++        super.onCreate(savedInstanceState)
++        buildViews()
++
++        session.onFrame = { bitmap ->
++            mainView.submitFrame(bitmap, currentMode?.let(::pixelAspect) ?: 1f)
++        }
++
++        val romUri = intent?.data ?: intent?.getStringExtra(EXTRA_ROM_URI)?.let(Uri::parse)
++        if (romUri == null) {
++            pickRom()
++        } else {
++            startGame(romUri)
++        }
++    }
++
++    private fun buildViews() {
++        root = FrameLayout(this)
++        root.setBackgroundColor(Color.BLACK)
++
++        mainView = SnesSurfaceView(this)
++        bottomView = SnesBottomScreenView(this)
++
++        root.addView(mainView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
++
++        bottomView.visibility = View.GONE
++        root.addView(bottomView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0))
++
++        menuButton = TextView(this).apply {
++            text = "⋮"
++            setTextColor(Color.WHITE)
++            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
++            setPadding(24, 8, 24, 12)
++            setBackgroundColor(Color.parseColor("#33000000"))
++            setOnClickListener { showMenu(it) }
++        }
++        root.addView(
++            menuButton,
++            FrameLayout.LayoutParams(
++                ViewGroup.LayoutParams.WRAP_CONTENT,
++                ViewGroup.LayoutParams.WRAP_CONTENT,
++                Gravity.TOP or Gravity.END,
++            ),
++        )
++
++        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyPlacement() }
++        setContentView(root)
++    }
++
++    private fun pickRom() {
++        openRom.launch(arrayOf("*/*"))
++    }
++
++    private fun startGame(uri: Uri) {
++        if (started) {
++            return
++        }
++        started = true
++
++        val romFile = try {
++            copyRomToCache(uri)
++        } catch (exception: Exception) {
++            showError(getString(R.string.snes_rom_copy_failed))
++            return
++        }
++        romBaseName = romFile.nameWithoutExtension
++
++        val info = try {
++            romFile.inputStream().use { SnesRomInfo.read(it.readBytes()) }
++        } catch (exception: Exception) {
++            null
++        }
++
++        if (!session.start(romFile, systemDir, saveDir)) {
++            started = false
++            showError(getString(R.string.snes_core_load_failed))
++            return
++        }
++
++        applyPack(repository.findPackFor(info?.region ?: "ntsc", info?.headerTitle.orEmpty(), preferences.selectedPackId()))
++        hudHandler.post(hudTick)
++    }
++
++    private fun applyPack(pack: LayoutPack?) {
++        currentPack = pack
++        if (pack == null) {
++            currentMode = null
++            currentLayout = null
++            showBottom = false
++            bottomView.visibility = View.GONE
++            applyPlacement()
++            return
++        }
++
++        val mode = pack.widescreen.mode(preferences.selectedModeId(pack.id)) ?: pack.widescreen.defaultOrNative()
++        currentMode = mode
++        SnesCoreOptions.apply(pack, mode)
++
++        val layout = pack.layout(preferences.selectedLayoutId(pack.id)) ?: pack.layouts.firstOrNull()
++        currentLayout = layout
++
++        val bottom = pack.screens.bottom
++        showBottom = bottom.source != "none" && bottom.content.isNotEmpty() && layout?.isSinglePanel != true
++        bottomView.setContent(bottom)
++        session.setBottomScreenContent(if (showBottom) bottom.content else emptyList())
++        bottomView.visibility = if (showBottom) View.VISIBLE else View.GONE
++        applyPlacement()
++    }
++
++    private fun applyPlacement() {
++        val width = root.width
++        val height = root.height
++        if (width == 0 || height == 0 || placingViews) {
++            return
++        }
++        placingViews = true
++        try {
++            val placement = SnesScreenLayout.compute(currentLayout, showBottom)
++            layoutView(mainView, placement.main, width, height)
++
++            val bottom = placement.bottom
++            if (bottom != null) {
++                bottomView.visibility = View.VISIBLE
++                layoutView(bottomView, bottom, width, height)
++            } else {
++                bottomView.visibility = View.GONE
++            }
++        } finally {
++            placingViews = false
++        }
++    }
++
++    private fun layoutView(view: View, rect: android.graphics.RectF, width: Int, height: Int) {
++        val params = FrameLayout.LayoutParams(
++            ((rect.width()) * width).toInt().coerceAtLeast(1),
++            ((rect.height()) * height).toInt().coerceAtLeast(1),
++            Gravity.TOP or Gravity.START,
++        )
++        params.leftMargin = (rect.left * width).toInt()
++        params.topMargin = (rect.top * height).toInt()
++        view.layoutParams = params
++    }
++
++    private fun pixelAspect(mode: LayoutPack.WidescreenMode): Float {
++        return if (mode.pixelStretch == "8:7") 8f / 7f else 1f
++    }
++
++    private fun showMenu(anchor: View) {
++        val popup = PopupMenu(this, anchor)
++        val pack = currentPack
++
++        if (pack != null) {
++            val modes = popup.menu.addSubMenu(getString(R.string.snes_widescreen))
++            pack.widescreen.modes.forEach { mode ->
++                val item = modes.add(mode.label)
++                item.isCheckable = true
++                item.isChecked = mode.id == currentMode?.id
++                item.setOnMenuItemClickListener {
++                    preferences.selectMode(pack.id, mode.id)
++                    applyPack(pack)
++                    true
++                }
++            }
++
++            val layouts = popup.menu.addSubMenu(getString(R.string.snes_layout))
++            pack.layouts.forEach { layout ->
++                val item = layouts.add(layout.label)
++                item.isCheckable = true
++                item.isChecked = layout.id == currentLayout?.id
++                item.setOnMenuItemClickListener {
++                    preferences.selectLayout(pack.id, layout.id)
++                    applyPack(pack)
++                    true
++                }
++            }
++        }
++
++        popup.menu.add(getString(R.string.snes_reset)).setOnMenuItemClickListener {
++            session.reset()
++            true
++        }
++        popup.menu.add(getString(R.string.snes_save_state)).setOnMenuItemClickListener {
++            saveState()
++            true
++        }
++        popup.menu.add(getString(R.string.snes_load_state)).setOnMenuItemClickListener {
++            loadState()
++            true
++        }
++        popup.menu.add(getString(R.string.snes_layout_packs)).setOnMenuItemClickListener {
++            startActivity(Intent(this, LayoutPacksActivity::class.java))
++            true
++        }
++        popup.menu.add(getString(R.string.snes_exit)).setOnMenuItemClickListener {
++            finish()
++            true
++        }
++        popup.show()
++    }
++
++    private fun saveState() {
++        val file = File(stateDir, "$romBaseName.state")
++        val saved = session.saveState(file)
++        Toast.makeText(this, if (saved) R.string.snes_state_saved else R.string.snes_state_failed, Toast.LENGTH_SHORT).show()
++    }
++
++    private fun loadState() {
++        val file = File(stateDir, "$romBaseName.state")
++        val loaded = file.exists() && session.loadState(file)
++        Toast.makeText(this, if (loaded) R.string.snes_state_loaded else R.string.snes_state_failed, Toast.LENGTH_SHORT).show()
++    }
++
++    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
++        val bit = buttonMask(keyCode) ?: return super.onKeyDown(keyCode, event)
++        inputMask = inputMask or bit
++        session.setButton(0, inputMask)
++        return true
++    }
++
++    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
++        val bit = buttonMask(keyCode) ?: return super.onKeyUp(keyCode, event)
++        inputMask = inputMask and bit.inv()
++        session.setButton(0, inputMask)
++        return true
++    }
++
++    private fun buttonMask(keyCode: Int): Int? = when (keyCode) {
++        KeyEvent.KEYCODE_DPAD_UP -> 1 shl 4
++        KeyEvent.KEYCODE_DPAD_DOWN -> 1 shl 5
++        KeyEvent.KEYCODE_DPAD_LEFT -> 1 shl 6
++        KeyEvent.KEYCODE_DPAD_RIGHT -> 1 shl 7
++        KeyEvent.KEYCODE_BUTTON_A -> 1 shl 8
++        KeyEvent.KEYCODE_BUTTON_B -> 1 shl 0
++        KeyEvent.KEYCODE_BUTTON_X -> 1 shl 9
++        KeyEvent.KEYCODE_BUTTON_Y -> 1 shl 1
++        KeyEvent.KEYCODE_BUTTON_L1 -> 1 shl 10
++        KeyEvent.KEYCODE_BUTTON_R1 -> 1 shl 11
++        KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_ENTER -> 1 shl 3
++        KeyEvent.KEYCODE_BUTTON_SELECT -> 1 shl 2
++        else -> null
++    }
++
++    override fun onResume() {
++        super.onResume()
++        session.isPaused = false
++        hudHandler.removeCallbacks(hudTick)
++        hudHandler.post(hudTick)
++    }
++
++    override fun onPause() {
++        super.onPause()
++        session.isPaused = true
++        hudHandler.removeCallbacks(hudTick)
++    }
++
++    override fun onDestroy() {
++        super.onDestroy()
++        hudHandler.removeCallbacks(hudTick)
++        session.stop()
++    }
++
++    private fun copyRomToCache(uri: Uri): File {
++        val name = displayName(uri) ?: "game.sfc"
++        val directory = File(cacheDir, "snes").apply { mkdirs() }
++        val destination = File(directory, name)
++        contentResolver.openInputStream(uri)?.use { input ->
++            destination.outputStream().use { output -> input.copyTo(output) }
++        } ?: error("cannot open $uri")
++        return destination
++    }
++
++    private fun displayName(uri: Uri): String? = runCatching {
++        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
++            if (cursor.moveToFirst()) cursor.getString(0) else null
++        }
++    }.getOrNull()
++
++    private fun showError(message: String) {
++        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
++        finish()
++    }
++
++    companion object {
++        const val EXTRA_ROM_URI = "me.magnum.melonds.SNES_ROM_URI"
++
++        fun intentFor(context: Context, uri: Uri): Intent {
++            return Intent(context, SnesEmulatorActivity::class.java)
++                .putExtra(EXTRA_ROM_URI, uri.toString())
++        }
++    }
++}
+diff --git a/app/src/main/res/menu/rom_list_menu.xml b/app/src/main/res/menu/rom_list_menu.xml
+index c590736..9ed1a17 100644
+--- a/app/src/main/res/menu/rom_list_menu.xml
++++ b/app/src/main/res/menu/rom_list_menu.xml
+@@ -81,6 +81,12 @@
+         android:orderInCategory="3"
+         app:showAsAction="never" />
+ 
++    <item
++        android:id="@+id/action_snes_games"
++        android:title="@string/snes_games"
++        android:orderInCategory="3"
++        app:showAsAction="never" />
++
+     <item
+         android:id="@+id/action_settings"
+         android:title="@string/settings"
+diff --git a/app/src/main/res/values/strings_snes.xml b/app/src/main/res/values/strings_snes.xml
+new file mode 100644
+index 0000000..c01a04f
+--- /dev/null
++++ b/app/src/main/res/values/strings_snes.xml
+@@ -0,0 +1,36 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="snes_games">SNES games</string>
++    <string name="snes_widescreen">Widescreen</string>
++    <string name="snes_layout">Screen layout</string>
++    <string name="snes_reset">Reset</string>
++    <string name="snes_save_state">Save state</string>
++    <string name="snes_load_state">Load state</string>
++    <string name="snes_exit">Exit</string>
++    <string name="snes_state_saved">State saved</string>
++    <string name="snes_state_loaded">State loaded</string>
++    <string name="snes_state_failed">State operation failed</string>
++    <string name="snes_rom_copy_failed">The ROM could not be read</string>
++    <string name="snes_core_load_failed">The SNES core could not load this ROM</string>
++
++    <string name="snes_layout_packs">Layout packs</string>
++    <string name="snes_packs_title">Layout packs</string>
++    <string name="snes_packs_refresh">Refresh from repository</string>
++    <string name="snes_packs_import">Import local pack</string>
++    <string name="snes_packs_status_idle">Repository packs are fetched from this repository. Import a .json pack or a .zip of packs to add your own.</string>
++    <string name="snes_packs_status_refreshing">Refreshing…</string>
++    <string name="snes_packs_status_importing">Importing…</string>
++    <string name="snes_packs_status_installed">%1$d pack(s) installed</string>
++    <string name="snes_packs_status_imported">Imported: %1$s</string>
++    <string name="snes_packs_status_failed">Failed: %1$s</string>
++    <string name="snes_packs_status_none">No packs installed yet.</string>
++    <string name="snes_packs_automatic">Automatic</string>
++    <string name="snes_packs_automatic_detail">Use the pack that matches the ROM's own title</string>
++    <string name="snes_packs_source_local">Local</string>
++    <string name="snes_packs_source_repository">Repository</string>
++    <string name="snes_packs_unlock_core">widescreen in core</string>
++    <string name="snes_packs_unlock_patch">needs a ROM patch</string>
++    <string name="snes_packs_unlock_none">no widescreen</string>
++    <string name="snes_packs_modes">widescreen modes</string>
++    <string name="snes_packs_delete_failed">The pack could not be deleted</string>
++</resources>

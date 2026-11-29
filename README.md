@@ -12,6 +12,20 @@ advances 30 times a second at exactly the original speed, but the frames it
 repeats are replaced with real in-between frames, so movement and animations are
 shown 60 times a second. See [`port/emulator/60fps`](port/emulator/60fps).
 
+## SNES support — started
+
+The same app is getting a **second core** so it also plays Super Nintendo games,
+with the same idea of real widescreen instead of a stretched 4:3 picture. That
+work lives in [`port/emulator/fork`](port/emulator/fork): a patch against
+upstream v1.1.0 that adds bsnes-hd (the SNES core whose PPU hack draws extra
+columns), core selection, and a **layout-pack system** that fetches packs from
+this repository or imports local ones to fill the bottom screen.
+
+It is source only — **no SNES APK or release yet**. The patch applies cleanly and
+the pack data validates, but nobody has compiled or run it; see
+[`port/emulator/fork/README.md`](port/emulator/fork/README.md) for the exact
+state and the build steps.
+
 The native port of the pokeheartgold decompilation that used to live in this
 repository (`android/`, its preview releases and its design docs) has been
 removed. This repository is now only the emulator.
@@ -37,7 +51,7 @@ The 60fps build is signed with a local key, so uninstall any installed official
 WideMelon first — it cannot update over it. Saves are kept.
 
 The same file is linked from the
-[widescreen-emulator-v1.1.0](https://github.com/drivegoescrazy-glitch/pokeheartgold-soulsilver/releases/tag/widescreen-emulator-v1.1.0)
+[widescreen-emulator-v1.1.0](https://github.com/drivegoescrazy-glitch/widemelon-dual-core/releases/tag/widescreen-emulator-v1.1.0)
 release page. Details and caveats: [`port/emulator/README.md`](port/emulator/README.md).
 
 ## Set up on the Thor

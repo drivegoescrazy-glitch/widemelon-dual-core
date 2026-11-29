@@ -1,0 +1,158 @@
+{
+  "formatVersion": 1,
+  "id": "super-mario-world",
+  "name": "Super Mario World",
+  "system": "snes",
+  "version": "1.1.0",
+  "author": "widemelon-dual-core layout packs",
+  "licence": "CC0-1.0",
+  "match": {
+    "headerTitle": "SUPER MARIOWORLD",
+    "regions": ["ntsc", "pal"],
+    "crc32": [],
+    "sha256": []
+  },
+  "widescreen": {
+    "native": { "width": 256, "height": 224, "pixelAspect": "8:7" },
+    "defaultMode": "wide-16-9",
+    "wsMode": "all",
+    "modes": [
+      {
+        "id": "native",
+        "label": "Original 4:3",
+        "aspect": "4:3",
+        "width": 256,
+        "height": 224,
+        "extraColumns": 0,
+        "pixelStretch": "8:7",
+        "option": "none"
+      },
+      {
+        "id": "wide-16-10",
+        "label": "Wide 16:10 (+96 columns)",
+        "aspect": "16:10",
+        "width": 352,
+        "height": 224,
+        "extraColumns": 96,
+        "pixelStretch": "none",
+        "option": "16:10"
+      },
+      {
+        "id": "wide-16-9",
+        "label": "Wide 16:9 (+144 columns)",
+        "aspect": "16:9",
+        "width": 400,
+        "height": 224,
+        "extraColumns": 144,
+        "pixelStretch": "none",
+        "option": "16:9"
+      },
+      {
+        "id": "wide-2-1",
+        "label": "Extra wide 2:1 (+192 columns)",
+        "aspect": "2:1",
+        "width": 448,
+        "height": 224,
+        "extraColumns": 192,
+        "pixelStretch": "none",
+        "option": "2:1"
+      },
+      {
+        "id": "wide-21-9",
+        "label": "Ultrawide 21:9 (+272 columns)",
+        "aspect": "21:9",
+        "width": 528,
+        "height": 224,
+        "extraColumns": 272,
+        "pixelStretch": "none",
+        "option": "21:9"
+      }
+    ],
+    "unlock": {
+      "kind": "core",
+      "bundled": false,
+      "requires": "bsnes-hd",
+      "note": "bsnes-hd's PPU widescreen hack extends every background layer, not only Mode 7, so Super Mario World draws the extra level columns itself on an unpatched ROM. The widths here are exactly what that core produces at 224 lines with square pixels. wide-snes BPS patches remain an alternative for cores that can only widen Mode 7."
+    }
+  },
+  "screens": {
+    "main": {
+      "source": "game",
+      "native": true,
+      "note": "World, HUD and menus all come from the game's single 256x224 picture, widened as chosen above."
+    },
+    "bottom": {
+      "source": "hudMirror",
+      "background": "#101018",
+      "refreshHz": 30,
+      "content": [
+        {
+          "id": "lives",
+          "label": "Lives",
+          "rect": [0.03, 0.1, 0.22, 0.6],
+          "read": { "address": "0x0DBE", "length": 1, "encoding": "uint8", "pad": 2 }
+        },
+        {
+          "id": "coins",
+          "label": "Coins",
+          "rect": [0.27, 0.1, 0.22, 0.6],
+          "read": { "address": "0x0DBF", "length": 1, "encoding": "uint8", "pad": 2 }
+        },
+        {
+          "id": "time",
+          "label": "Time",
+          "rect": [0.51, 0.1, 0.22, 0.6],
+          "read": { "address": "0x0F31", "length": 3, "encoding": "digits" }
+        },
+        {
+          "id": "powerup",
+          "label": "Power-up",
+          "rect": [0.75, 0.1, 0.22, 0.6],
+          "read": {
+            "address": "0x0019",
+            "length": 1,
+            "encoding": "uint8",
+            "values": ["Small", "Big", "Cape", "Fire"]
+          }
+        }
+      ],
+      "note": "Super Mario World is a single-screen game: there is no second screen to mirror. The bottom display repeats the status bar it already draws on the main picture, so the wide view stays unobstructed. Values are read from work RAM; a field the emulator cannot read is drawn blank, never guessed."
+    }
+  },
+  "layouts": [
+    {
+      "id": "thor-dual",
+      "label": "Dual screen (main panel, status below)",
+      "panels": "dual",
+      "slots": {
+        "main": { "panel": 0, "rect": [0, 0, 1, 1] },
+        "bottom": { "panel": 1, "rect": [0, 0.12, 1, 0.76] }
+      }
+    },
+    {
+      "id": "thor-dual-full",
+      "label": "Dual screen, status filling the lower panel",
+      "panels": "dual",
+      "slots": {
+        "main": { "panel": 0, "rect": [0, 0, 1, 1] },
+        "bottom": { "panel": 1, "rect": [0, 0, 1, 1] }
+      }
+    },
+    {
+      "id": "single-wide",
+      "label": "Single display, wide",
+      "panels": "single",
+      "slots": {
+        "main": { "panel": 0, "rect": [0, 0, 1, 1] }
+      }
+    },
+    {
+      "id": "single-pillarbox",
+      "label": "Single display, original 4:3 centred",
+      "panels": "single",
+      "slots": {
+        "main": { "panel": 0, "rect": [0.125, 0, 0.75, 1] }
+      }
+    }
+  ]
+}
