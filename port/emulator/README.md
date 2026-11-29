@@ -1,8 +1,22 @@
-# Widescreen emulator (unofficial mirror)
+# Widescreen emulator (unofficial mirror) and the 60fps build
+
+This folder holds two APKs:
+
+| File | What it is |
+| --- | --- |
+| `widemelon-v1.1.0.apk` | Verbatim upstream release, byte-identical |
+| `widemelon-v1.1.1-60fps.apk` | Our build: v1.1.0 source plus smooth 60 fps 3D, see [`60fps/README.md`](60fps/README.md) |
+
+The 60fps build is signed with a different key, so the official app must be
+uninstalled before installing it. Saves survive the uninstall.
+
 
 `widemelon-v1.1.0.apk` is a **verbatim, unmodified copy** of the WideMelon
 Android v1.1.0 release, mirrored here so it can be downloaded from this
 repository. It is not our build and we are not its authors.
+`widemelon-v1.1.1-60fps.apk` is our build from the same source plus the 60 fps
+renderer change; see [`60fps/README.md`](60fps/README.md) for what it does, its
+limits and its verification status.
 
 * Upstream: <https://github.com/pruefsumme/widemelon-android>
 * Upstream release: <https://github.com/pruefsumme/widemelon-android/releases/tag/v1.1.0>

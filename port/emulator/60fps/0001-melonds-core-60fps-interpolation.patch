@@ -1,0 +1,189 @@
+diff --git a/src/GPU3D_OpenGL.cpp b/src/GPU3D_OpenGL.cpp
+index 9038c15..9153f83 100644
+--- a/src/GPU3D_OpenGL.cpp
++++ b/src/GPU3D_OpenGL.cpp
+@@ -460,6 +460,81 @@ void GLRenderer::SetCoverageFixSettings(
+     ShaderConfig.uCoverageFixDepthBias = CoverageFixDepthBias;
+ }
+ 
++void GLRenderer::SetFrameInterpolation(bool enabled) noexcept
++{
++    if (FrameInterpolation == enabled) return;
++
++    FrameInterpolation = enabled;
++
++    InterpPrevVertices.clear();
++    InterpPrevNumVertices = 0;
++    InterpPrevWasDuplicate = false;
++    InterpScratch.clear();
++}
++
++// Fills 'out' with this frame's vertices, moved halfway towards the previous
++// frame's matching vertex. Only the two position words change: XY sits in the
++// first word and ZW (depth, depth coefficient) in the second, and both are two
++// packed 16-bit values, so the midpoint is the average of each half.
++//
++// Returns false when the two frames can't be matched by index (a depth-sort
++// reorder, a new map, a cutscene). Interpolating those would drag polygons
++// across the screen, so the caller presents the real frame instead.
++bool GLRenderer::BuildInterpolatedVertices(u32* out)
++{
++    const u32 numVertices = NumVertices;
++    if (!numVertices || numVertices != InterpPrevNumVertices) return false;
++    if (InterpPrevVertices.size() < (size_t)numVertices * 7) return false;
++
++    const u32* cur = &VertexBuffer[0];
++    const u32* prev = InterpPrevVertices.data();
++
++    memcpy(out, cur, numVertices * 7 * sizeof(u32));
++
++    // Positions are in output pixels, so the allowance grows with the scale.
++    const int scale = (ScaleFactor > 1) ? ScaleFactor : 1;
++    const int moveLimit = 40 * scale;
++    u32 tooFar = 0;
++
++    for (u32 i = 0; i < numVertices; i++)
++    {
++        const u32* p = &prev[i * 7];
++        const u32* c = &cur[i * 7];
++        u32* v = &out[i * 7];
++
++        const int px = (int)( p[0] & 0xFFFF);
++        const int cx = (int)( c[0] & 0xFFFF);
++        const int py = (int)((p[0] >> 16) & 0xFFFF);
++        const int cy = (int)((c[0] >> 16) & 0xFFFF);
++
++        const int dx = (cx > px) ? (cx - px) : (px - cx);
++        const int dy = (cy > py) ? (cy - py) : (py - cy);
++        if (dx > moveLimit || dy > moveLimit) tooFar++;
++
++        v[0] = (((u32)(px + cx) >> 1) & 0xFFFF) |
++               ((((u32)(py + cy) >> 1) & 0xFFFF) << 16);
++
++        // Z is pre-shifted by an amount that depends on its magnitude (kept in
++        // the polygon word). Two different shifts can't be averaged, so keep
++        // the new frame's depth for that vertex.
++        if ((p[4] >> 16) == (c[4] >> 16))
++        {
++            const u32 pz = p[1] & 0xFFFF;
++            const u32 cz = c[1] & 0xFFFF;
++            const u32 pw = p[1] >> 16;
++            const u32 cw = c[1] >> 16;
++            v[1] = ((pz + cz) >> 1) | (((pw + cw) >> 1) << 16);
++        }
++    }
++
++    // More than one vertex in eight jumping further than the limit means the
++    // vertex order no longer matches, not that the scene moved that fast.
++    if (tooFar * 8 > numVertices)
++        return false;
++
++    return true;
++}
++
+ 
+ void GLRenderer::SetRenderSettings(bool betterpolygons, int scale, int viewWidth) noexcept
+ {
+@@ -1476,8 +1551,48 @@ void GLRenderer::RenderFrame(GPU& gpu)
+         NumOpaqueFinalPolys = firsttrans;
+ 
+         BuildPolygons(&PolygonList[0], npolys);
++
++        const u32* drawVertices = &VertexBuffer[0];
++
++        if (FrameInterpolation)
++        {
++            const u32 numVerts = NumVertices;
++            const bool havePrev = InterpPrevNumVertices != 0
++                && InterpPrevVertices.size() >= (size_t)InterpPrevNumVertices * 7;
++            const bool identical = havePrev && numVerts == InterpPrevNumVertices
++                && memcmp(&VertexBuffer[0], InterpPrevVertices.data(), numVerts*7*4) == 0;
++
++            // A 30 Hz scene leaves every second vblank with the same geometry as
++            // the frame before it. Only then is there a gap to fill: a game that
++            // submits new 3D geometry on every vblank keeps its real frames.
++            bool interpolated = false;
++            if (havePrev && !identical && InterpPrevWasDuplicate && numVerts == InterpPrevNumVertices)
++            {
++                InterpScratch.resize((size_t)numVerts * 7);
++                interpolated = BuildInterpolatedVertices(InterpScratch.data());
++            }
++
++            if (!identical)
++            {
++                InterpPrevVertices.resize((size_t)numVerts * 7);
++                memcpy(InterpPrevVertices.data(), &VertexBuffer[0], numVerts*7*4);
++                InterpPrevNumVertices = numVerts;
++            }
++
++            InterpPrevWasDuplicate = identical;
++
++            if (interpolated)
++                drawVertices = InterpScratch.data();
++        }
++        else if (InterpPrevNumVertices)
++        {
++            InterpPrevVertices.clear();
++            InterpPrevNumVertices = 0;
++            InterpPrevWasDuplicate = false;
++        }
++
+         glBindBuffer(GL_ARRAY_BUFFER, VertexBufferID);
+-        glBufferSubData(GL_ARRAY_BUFFER, 0, NumVertices*7*4, VertexBuffer);
++        glBufferSubData(GL_ARRAY_BUFFER, 0, NumVertices*7*4, drawVertices);
+ 
+         // bind to access the index buffer
+         glBindVertexArray(VertexArrayID);
+@@ -1486,6 +1601,14 @@ void GLRenderer::RenderFrame(GPU& gpu)
+ 
+         RenderSceneChunk(gpu.GPU3D, 0, 192);
+     }
++    else
++    {
++        // No 3D this frame (3D disabled, or a frame that was never submitted).
++        // Nothing to compare the next frame against.
++        InterpPrevVertices.clear();
++        InterpPrevNumVertices = 0;
++        InterpPrevWasDuplicate = false;
++    }
+ }
+ 
+ void GLRenderer::Stop(const GPU& gpu)
+diff --git a/src/GPU3D_OpenGL.h b/src/GPU3D_OpenGL.h
+index 656b85b..e137f66 100644
+--- a/src/GPU3D_OpenGL.h
++++ b/src/GPU3D_OpenGL.h
+@@ -44,6 +44,7 @@ public:
+         bool applyRepeat,
+         bool applyClamp,
+         bool debug3dClearMagenta) noexcept;
++    void SetFrameInterpolation(bool enabled) noexcept;
+     [[nodiscard]] bool GetBetterPolygons() const noexcept { return BetterPolygons; }
+     [[nodiscard]] int GetScaleFactor() const noexcept { return ScaleFactor; }
+     [[nodiscard]] int GetViewWidth() const noexcept { return ViewWidth; }
+@@ -98,6 +99,7 @@ private:
+     u32* SetupVertex(const Polygon* poly, int vid, const Vertex* vtx, u32 vtxattr, u32* vptr) const;
+     u32* SetupVertex(const Polygon* poly, int vid, const Vertex* vtx, u32 vtxattr, u32 x, u32 y, u32* vptr) const;
+     void BuildPolygons(RendererPolygon* polygons, int npolys);
++    bool BuildInterpolatedVertices(u32* out);
+     int RenderSinglePolygon(int i) const;
+     int RenderPolygonBatch(int i) const;
+     int RenderPolygonEdgeBatch(int i) const;
+@@ -179,6 +181,17 @@ private:
+     bool Debug3dClearMagenta {};
+     int ScreenW {}, ScreenH {};
+ 
++    // 60 fps smoothing. A 30 Hz game (SoulSilver's overworld) submits new 3D
++    // geometry every other vblank, so half the presented frames are verbatim
++    // copies. Those copies are replaced by the halfway positions of the two
++    // surrounding real frames, which presents 60 distinct frames per second
++    // while the game itself still advances 30 times a second.
++    bool FrameInterpolation {};
++    bool InterpPrevWasDuplicate {};
++    u32 InterpPrevNumVertices {};
++    std::vector<u32> InterpPrevVertices;
++    std::vector<u32> InterpScratch;
++
+     GLuint ColorBufferTex {}, DepthBufferTex {}, AttrBufferTex {};
+     GLuint DownScaleBufferTex {};
+     GLuint PixelbufferID {};

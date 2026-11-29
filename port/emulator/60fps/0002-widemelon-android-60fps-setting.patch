@@ -1,0 +1,135 @@
+diff --git a/app/src/main/cpp/Configuration.h b/app/src/main/cpp/Configuration.h
+index 880fd37..bd2d7da 100644
+--- a/app/src/main/cpp/Configuration.h
++++ b/app/src/main/cpp/Configuration.h
+@@ -35,6 +35,7 @@ struct OpenGlRenderSettings : public RenderSettings
+ 	    bool conservativeCoverageApplyRepeat;
+ 	    bool conservativeCoverageApplyClamp;
+ 		bool debug3dClearMagenta;
++	bool frameInterpolation;
+ 	};
+ 
+ struct ComputeRenderSettings : public RenderSettings
+diff --git a/app/src/main/cpp/MelonDSAndroidConfiguration.cpp b/app/src/main/cpp/MelonDSAndroidConfiguration.cpp
+index c137a9d..cda2f1f 100644
+--- a/app/src/main/cpp/MelonDSAndroidConfiguration.cpp
++++ b/app/src/main/cpp/MelonDSAndroidConfiguration.cpp
+@@ -404,6 +404,7 @@ std::unique_ptr<MelonDSAndroid::RenderSettings> MelonDSAndroidConfiguration::bui
+     jboolean conservativeCoverageApplyRepeat = env->GetBooleanField(renderSettings, env->GetFieldID(renderSettingsClass, "conservativeCoverageApplyRepeat", "Z"));
+     jboolean conservativeCoverageApplyClamp = env->GetBooleanField(renderSettings, env->GetFieldID(renderSettingsClass, "conservativeCoverageApplyClamp", "Z"));
+     jboolean debug3dClearMagenta = env->GetBooleanField(renderSettings, env->GetFieldID(renderSettingsClass, "debug3dClearMagenta", "Z"));
++    jboolean frameInterpolation = env->GetBooleanField(renderSettings, env->GetFieldID(renderSettingsClass, "frameInterpolation", "Z"));
+     jobject videoFilteringObject = env->GetObjectField(renderSettings, env->GetFieldID(renderSettingsClass, "videoFiltering", "Lme/magnum/melonds/domain/model/VideoFiltering;"));
+     jint videoFilteringOrdinal = 0;
+     (void)getEnumOrdinal(env, videoFilteringObject, &videoFilteringOrdinal);
+@@ -440,6 +441,7 @@ std::unique_ptr<MelonDSAndroid::RenderSettings> MelonDSAndroidConfiguration::bui
+                 .conservativeCoverageApplyRepeat = conservativeCoverageApplyRepeat != 0,
+                 .conservativeCoverageApplyClamp = conservativeCoverageApplyClamp != 0,
+                 .debug3dClearMagenta = debug3dClearMagenta != 0,
++                .frameInterpolation = frameInterpolation != 0,
+             }
+         );
+     }
+diff --git a/app/src/main/cpp/MelonInstance.cpp b/app/src/main/cpp/MelonInstance.cpp
+index 175ef2a..864056b 100644
+--- a/app/src/main/cpp/MelonInstance.cpp
++++ b/app/src/main/cpp/MelonInstance.cpp
+@@ -7484,6 +7484,7 @@ void MelonInstance::updateRenderer()
+                 glRenderSettings.conservativeCoverageApplyRepeat,
+                 glRenderSettings.conservativeCoverageApplyClamp,
+                 glRenderSettings.debug3dClearMagenta);
++            renderer3d.SetFrameInterpolation(glRenderSettings.frameInterpolation);
+             break;
+         }
+         case Renderer::Vulkan:
+diff --git a/app/src/main/java/me/magnum/melonds/domain/model/RendererConfiguration.kt b/app/src/main/java/me/magnum/melonds/domain/model/RendererConfiguration.kt
+index db57221..f7dd50c 100644
+--- a/app/src/main/java/me/magnum/melonds/domain/model/RendererConfiguration.kt
++++ b/app/src/main/java/me/magnum/melonds/domain/model/RendererConfiguration.kt
+@@ -20,6 +20,7 @@ data class RendererConfiguration(
+     val conservativeCoverageApplyRepeat: Boolean,
+     val conservativeCoverageApplyClamp: Boolean,
+     val debug3dClearMagenta: Boolean,
++    val frameInterpolation: Boolean,
+     val retroArchShader: RetroArchShaderConfiguration,
+ ) {
+ 
+diff --git a/app/src/main/java/me/magnum/melonds/impl/SharedPreferencesSettingsRepository.kt b/app/src/main/java/me/magnum/melonds/impl/SharedPreferencesSettingsRepository.kt
+index f6d0c53..67e33ce 100644
+--- a/app/src/main/java/me/magnum/melonds/impl/SharedPreferencesSettingsRepository.kt
++++ b/app/src/main/java/me/magnum/melonds/impl/SharedPreferencesSettingsRepository.kt
+@@ -274,7 +274,8 @@ class SharedPreferencesSettingsRepository(
+         renderConfigurationFlow = combine(
+             renderInputsFlow,
+             observeRetroArchShaderConfiguration(),
+-        ) { renderInputs, retroArchShader ->
++            observeFrameInterpolationEnabled(),
++        ) { renderInputs, retroArchShader, frameInterpolation ->
+             val effectiveFiltering = when {
+                 renderInputs.core.renderer == VideoRenderer.VULKAN && !renderInputs.core.filtering.isSupportedByVulkan() -> VideoFiltering.NONE
+                 renderInputs.core.renderer != VideoRenderer.VULKAN && !renderInputs.core.filtering.isSupportedByOpenGlSurface() -> VideoFiltering.NONE
+@@ -301,6 +302,7 @@ class SharedPreferencesSettingsRepository(
+                 renderInputs.coverageFix.applyRepeat,
+                 renderInputs.coverageFix.applyClamp,
+                 renderInputs.coverageFix.debugClearMagenta,
++                frameInterpolation && renderInputs.core.renderer == VideoRenderer.OPENGL,
+                 if (effectiveFiltering == VideoFiltering.RETROARCH) retroArchShader else EmptyRetroArchShaderConfiguration,
+             )
+         }.conflate().shareIn(preferencesCoroutineScope, SharingStarted.Lazily, replay = 1)
+@@ -1337,6 +1339,12 @@ class SharedPreferencesSettingsRepository(
+         return observeRetroArchShaderParameterText()
+     }
+ 
++    private fun observeFrameInterpolationEnabled(): Flow<Boolean> {
++        return getOrCreatePreferenceSharedFlow("video_frame_interpolation_enabled") {
++            preferences.getBoolean("video_frame_interpolation_enabled", true)
++        }
++    }
++
+     private fun isConservativeCoverageEnabled(): Flow<Boolean> {
+         return getOrCreatePreferenceSharedFlow("video_conservative_coverage_enabled") {
+             preferences.getBoolean("video_conservative_coverage_enabled", false)
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 12d5f2e..a3eb783 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -396,6 +396,8 @@
+     <string name="renderer_2d_debug_controls_reset">Reset 2D controls</string>
+     <string name="renderer_3d_debug_controls">3D renderer controls</string>
+     <string name="renderer_3d_debug_controls_reset">Reset 3D controls</string>
++    <string name="frame_interpolation_enabled">Smooth 60 fps 3D (OpenGL)</string>
++    <string name="frame_interpolation_enabled_summary">Draws the 3D view at 60 frames per second for games that only update it 30 times a second, by putting an in-between frame where the game repeats itself. Game speed, timers and animations are unchanged; the picture runs one frame behind. 2D layers such as menus and text stay at the game\'s own rate. Skipped automatically when the geometry can\'t be matched.</string>
+     <string name="conservative_coverage_enabled">Conservative coverage fix (experimental)</string>
+     <string name="conservative_coverage_enabled_summary">Expands polygon coverage in screen space to reduce 1px-2px cracks between polygons. Pokemon black lines fix. May cause slight overdraw.</string>
+     <string name="conservative_coverage_px">Coverage expand</string>
+diff --git a/app/src/main/res/xml/pref_video.xml b/app/src/main/res/xml/pref_video.xml
+index 07f5ee1..2654e14 100644
+--- a/app/src/main/res/xml/pref_video.xml
++++ b/app/src/main/res/xml/pref_video.xml
+@@ -249,6 +249,13 @@
+                 app:iconSpaceReserved="false"
+                 android:defaultValue="false" />
+ 
++        <SwitchPreference
++                android:key="video_frame_interpolation_enabled"
++                android:title="@string/frame_interpolation_enabled"
++                android:summary="@string/frame_interpolation_enabled_summary"
++                app:iconSpaceReserved="false"
++                android:defaultValue="true" />
++
+         <SwitchPreference
+                 android:key="video_conservative_coverage_enabled"
+                 android:title="@string/conservative_coverage_enabled"
+diff --git a/buildSrc/src/main/kotlin/AppConfig.kt b/buildSrc/src/main/kotlin/AppConfig.kt
+index e69c7c9..2f91842 100644
+--- a/buildSrc/src/main/kotlin/AppConfig.kt
++++ b/buildSrc/src/main/kotlin/AppConfig.kt
+@@ -4,6 +4,6 @@ object AppConfig {
+     const val minSdkVersion = 24
+     const val ndkVersion = "28.0.13004108"
+ 
+-    const val versionCode = 43
+-    const val versionName = "1.1.0"
++    const val versionCode = 44
++    const val versionName = "1.1.1"
+ }
