@@ -3347,7 +3347,7 @@ index 0000000..c01a04f
 +    <string name="snes_packs_status_failed">Failed: %1$s</string>
 +    <string name="snes_packs_status_none">No packs installed yet.</string>
 +    <string name="snes_packs_automatic">Automatic</string>
-+    <string name="snes_packs_automatic_detail">Use the pack that matches the ROM's own title</string>
++    <string name="snes_packs_automatic_detail">Use the pack that matches the ROM’s own title</string>
 +    <string name="snes_packs_source_local">Local</string>
 +    <string name="snes_packs_source_repository">Repository</string>
 +    <string name="snes_packs_unlock_core">widescreen in core</string>

@@ -1,26 +1,35 @@
 # Widescreen emulator (unofficial mirror) and the 60fps build
 
-This folder holds two APKs:
+This folder holds three APKs:
 
 | File | What it is |
 | --- | --- |
 | `widemelon-v1.1.0.apk` | Verbatim upstream release, byte-identical |
 | `widemelon-v1.1.1-60fps.apk` | Our build: v1.1.0 source plus smooth 60 fps 3D, see [`60fps/README.md`](60fps/README.md) |
+| `widemelon-snes-v1.2.0.apk` | Our build: v1.1.0 source plus the SNES/bsnes-hd fork in [`fork/`](fork), version 1.2.0 (45) |
 
-The 60fps build is signed with a different key, so the official app must be
-uninstalled before installing it. Saves survive the uninstall.
+All of our builds are signed with a different key than the official app, so the
+official app must be uninstalled before installing one. Saves survive the
+uninstall. The 60fps and SNES builds also use different keys from each other, so
+switching between them needs an uninstall too.
 
-## SNES support — the fork, started
+## SNES support
 
-[`fork/`](fork) is the beginning of the fork that adds a **second emulation
-core** so the same app also plays Super Nintendo games: bsnes-hd behind a small
-libretro host, with its real widescreen modes, plus the layout-pack loader that
-fills the bottom display. The DS path is untouched.
+[`fork/`](fork) adds a **second emulation core** so the same app also plays
+Super Nintendo games: bsnes-hd behind a small libretro host, with its real
+widescreen modes, plus the layout-pack loader that fills the bottom display. The
+DS path is untouched.
 
-It is a patch against upstream v1.1.0, not an APK. It applies cleanly and its
-pack data validates, but it has **not been compiled or run** here, because this
-workspace has no JDK/Android SDK/NDK. Details, build steps and what is still
+`widemelon-snes-v1.2.0.apk` is the fork compiled: arm64-v8a, armeabi-v7a and
+x86_64 each ship `libsnescore.so` next to the unchanged
+`libmelonDS-android-frontend.so`. It builds with JDK 21, Android SDK 36, NDK
+28.0.13004108 and CMake 3.22.1. It has **not been run on an AYN Thor** (or any
+other device), so treat it as untested: the DS side is upstream's own code and
+the SNES side has never been played. Details, build steps and what is still
 missing: [`fork/README.md`](fork/README.md).
+
+* SHA-256: `dc1acd63b6079d8272e85fd21cf1c47aa0833a4d695288f5eb2b47ff2cfc941e`
+* Size: 31,076,593 bytes
 
 The Super Mario World pack in [`layout-packs/`](layout-packs) is ready for it,
 including bottom-screen values read from work RAM.
@@ -58,6 +67,8 @@ itself. It needs no widescreen cheat codes.
 
 ```bash
 adb install -r widemelon-v1.1.0.apk
+# or one of our builds, after uninstalling any other WideMelon build:
+# adb install widemelon-snes-v1.2.0.apk
 ```
 
 1. Point it at your own SoulSilver `.nds`, and let it scan the folder once so

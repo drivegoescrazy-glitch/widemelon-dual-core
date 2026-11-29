@@ -104,25 +104,34 @@ RAM.
 
 ## Status
 
-**This is a start, not a build.** The patch applies cleanly to upstream v1.1.0
-(`git apply --check` passes), the layout pack validator passes on the updated
-pack, and the source is complete enough to build — but it has **not been
-compiled, installed or run** here, because this workspace has no JDK, Android SDK
-or NDK, and a native build of bsnes-hd plus melonDS needs the full NDK toolchain.
+**It builds.** The patch applies cleanly to upstream v1.1.0 (`git apply --check`
+passes), the layout pack validator passes on the updated pack, and the fork now
+compiles to a signed 1.2.0 (45) APK, [`../widemelon-snes-v1.2.0.apk`](../widemelon-snes-v1.2.0.apk)
+(SHA-256 `dc1acd63b6079d8272e85fd21cf1c47aa0833a4d695288f5eb2b47ff2cfc941e`), with
+`libsnescore.so` for arm64-v8a, armeabi-v7a and x86_64.
 
-So, honestly:
+It has still **never been installed or run on a device.** So, honestly:
 
 | | State |
 | --- | --- |
 | DS path | Unchanged, expected to behave exactly like upstream v1.1.0 |
-| SNES core | Written and wired; **never compiled** |
+| SNES core | **Compiled** for all three ABIs; never run |
 | Widescreen mapping | Written against the real bsnes-hd option names; **never rendered** |
-| Pack loader | Written; **never run** (the pack *data* is validated by the Node validator) |
-| APK / release | None. There is nothing to install or release yet |
+| Pack loader | Runs through resource merge and R8; **never exercised** in the app (the pack *data* is validated by the Node validator) |
+| APK / release | Built and signed; **untested** |
 
-To get to a runnable build, on a machine with the upstream toolchain (JDK 21,
-Android SDK 36, NDK 28.0.13004108, CMake 3.22.1, Rust + the three Android
-targets):
+The build was done with JDK 21, Android SDK 36, NDK 28.0.13004108, CMake 3.22.1
+and Rust with the three Android targets. Two things had to be fixed while
+building and are part of the source, not local hacks:
+
+* `strings_snes.xml` used a straight apostrophe in `snes_packs_automatic_detail`,
+  which AAPT rejects after escaping it (`Invalid unicode escape sequence`); it is
+  now a typographic `’`.
+* If the checkout folder is itself called `app`, Gradle's type-safe accessors
+  clash with `:app` (`getApp() is already defined`); rename the folder, or set
+  `rootProject.name` in `settings.gradle.kts`.
+
+To build it yourself, on a machine with that toolchain:
 
 ```bash
 ./gradlew :app:assembleGitHubProdDebug     # first check: does libsnescore.so build?
